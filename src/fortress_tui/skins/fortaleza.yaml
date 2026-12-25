@@ -16,6 +16,9 @@ labels:
 # La carta tenía su propia pantalla; la partida empezaba con el saludo.
 # Allí se movía con las flechas; aquí se escribe como el teletipo de la partida.
 introduction: true
+# TELETYPE.PAS escribía letra a letra, sin más pausa que la de la máquina
+# (`SetSpeed( 0 )`); la velocidad de aquí es de la interfaz.
+typed: true
 titles:
   episode-01:
     - {text: "Merchise Software", style: "bright_white", seconds: 1.6}

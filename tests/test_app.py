@@ -376,6 +376,72 @@ def test_an_introduction_can_be_skipped_and_fits_another_size(letter):
     run(steps, INTRODUCED)
 
 
+def in_sight(app):
+    """The story as it is seen: without what has the colour of the ground."""
+    seen = []
+    for line in app.query(".line"):
+        text = line.render()
+        hidden = [
+            span.start for span in text.spans
+            if getattr(span.style, "foreground", None) is not None
+            and span.style.foreground == span.style.background
+        ]
+        seen.append(str(text)[:min(hidden, default=None)])
+    return seen
+
+
+TYPED = Skin(typed=True, styles={"episode_started": "underline"})
+
+
+def test_the_story_is_typed(monkeypatch):
+    monkeypatch.setattr(module, "TYPING_PACE", 3600)  # typed by hand
+
+    async def steps(app, pilot):
+        opening = story(app)
+        assert opening[1] == "Entras en Celda."  # it has its place from the start
+        assert in_sight(app) == ["", ""]
+        app._type()
+        app._type()
+        assert in_sight(app) == [opening[0][:8], ""]
+        app.push_screen(Reader("", "a letter", ""))
+        app._type()  # waits for what covers it
+        app.pop_screen()
+        assert in_sight(app) == [opening[0][:8], ""]
+        await order(app, pilot, "")  # Enter shows the rest
+        assert in_sight(app) == opening
+        app._type()  # nothing left
+        await order(app, pilot, "norte")
+        assert in_sight(app)[2:] == ["> norte", ""]
+        for _ in range(5):
+            app._type()
+        assert in_sight(app)[-1] == "Entras en Pasillo."
+        for key in ("f1", "f4", "ctrl+n"):
+            await order(app, pilot, "sur")
+            assert in_sight(app)[-1] == ""
+            await pilot.press(key)
+            await pilot.pause()
+            assert in_sight(app)[0] == (opening[0] if key != "ctrl+n" else "")
+            assert len(app._untyped) == (0 if key != "ctrl+n" else 2)
+
+    run(steps, TYPED)
+
+
+def test_the_end_is_typed_in_its_order(monkeypatch):
+    monkeypatch.setattr(module, "TYPING_PACE", 3600)
+
+    async def steps(app, pilot):
+        await order(app, pilot, *WALK)
+        assert in_sight(app)[-4:] == ["", "", "", ""]
+        while app._untyped:
+            app._type()
+        assert in_sight(app)[-1] == (
+            "La partida ha terminado: Ctrl+N empieza otra, Ctrl+Q sale."
+        )
+        assert in_sight(app) == story(app)
+
+    run(steps, TYPED)
+
+
 def test_a_new_episode_shows_its_title():
     async def steps(app, pilot):
         from fortress_engine.events.event_types import EPISODE_STARTED, EngineEvent

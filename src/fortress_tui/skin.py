@@ -160,6 +160,8 @@ class Skin(_Strict):
     #: Whether what an episode tells when it starts has a screen of its own;
     #: then the story begins with its last paragraph.
     introduction: bool = False
+    #: Whether the story is typed letter by letter instead of shown at once.
+    typed: bool = False
     sounds: dict[str, list[Step]] = {}
     cues: list[Cue] = []
 
