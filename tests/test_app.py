@@ -23,7 +23,8 @@ def run(steps, skin=None, size=ROOMY, **options):
 
     async def session():
         options.setdefault("titles", False)
-        app = FortressApp(lambda: Game(DEMO, seed=1), skin or Skin(), **options)
+        start = options.pop("start", lambda: Game(DEMO, seed=1))
+        app = FortressApp(start, skin or Skin(), **options)
         said = []
         app.speaker.play = said.extend
         app.said = said
@@ -58,7 +59,7 @@ def test_the_whole_game():
             "Entras en Camino.",
             "El viento te da en la cara. ¡Estás fuera!",
             "Has completado la aventura.",
-            "La partida ha terminado: Ctrl+N empieza otra, Ctrl+Q sale.",
+            "La partida ha terminado: Ctrl+L carga la guardada, Ctrl+N empieza otra, Ctrl+Q sale.",
         ]
         assert app.query_one("#command").disabled
         assert app.said == ["fuga"]
@@ -622,7 +623,7 @@ def test_the_end_is_typed_in_its_order(monkeypatch):
         while app._untyped:
             app._type()
         assert in_sight(app)[-1] == (
-            "La partida ha terminado: Ctrl+N empieza otra, Ctrl+Q sale."
+            "La partida ha terminado: Ctrl+L carga la guardada, Ctrl+N empieza otra, Ctrl+Q sale."
         )
         assert in_sight(app) == story(app)
 
@@ -672,3 +673,34 @@ def test_it_runs_as_a_module(monkeypatch):
     monkeypatch.setattr(module, "main", lambda: called.append(True))
     runpy.run_module("fortress_tui", run_name="__main__")
     assert called == [True]
+
+
+def test_the_keys_that_save_and_load(tmp_path):
+    def start():
+        return Game(DEMO, seed=1, saves=tmp_path / "saves.db")
+
+    async def steps(app, pilot):
+        await order(app, pilot, *WALK[:2])
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        assert story(app)[-1] == "Partida guardada en la ranura 1."
+        await order(app, pilot, *WALK[2:])
+        assert app.query_one("#command").disabled
+        texts = len(story(app))
+        await pilot.press("ctrl+s")  # nothing to keep once it is over
+        await pilot.pause()
+        assert len(story(app)) == texts
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        assert story(app)[-2:] == ["Partida cargada de la ranura 1.", "Entras en Pasillo."]
+        assert text(app, "#panel-place") == "Pasillo"
+        assert app.query_one("#command").has_focus
+        await order(app, pilot, "sur")
+        assert text(app, "#panel-place") == "Celda"
+        await pilot.press("f6")
+        app.action_save()  # not from the map
+        app.action_load()
+        await pilot.pause()
+        assert isinstance(app.screen, Map)
+
+    run(steps, start=start, notes=tmp_path / "notes.json")

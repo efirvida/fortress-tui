@@ -105,3 +105,18 @@ def test_the_logic_does_not_need_a_terminal():
         " fortress_tui.words; sys.exit('textual.app' in sys.modules)"
     )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+def test_a_game_is_kept_and_taken_up_without_words_of_the_world(tmp_path):
+    game = Game(DEMO, saves=tmp_path / "saves.db", seed=1)
+    assert [line.text for line in game.load().lines] == ["No hay partida guardada en la ranura 1."]
+    assert [line.text for line in game.save().lines] == ["Partida guardada en la ranura 1."]
+    for order in WALK:
+        game.play(order)
+    assert game.is_over
+    assert game.save() == Turn(())
+    assert [line.text for line in game.load().lines] == [
+        "Partida cargada de la ranura 1.", "Entras en Celda.",
+    ]
+    assert not game.is_over
+    assert game.play("norte").lines
