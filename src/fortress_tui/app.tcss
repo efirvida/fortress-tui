@@ -22,6 +22,9 @@ Screen.plain { background: black; align-horizontal: center; }
 .plain #command { border: none; height: 1; padding: 0; background: $background; color: $accent; }
 #atlas { width: 100%; height: 1fr; }
 #atlas Static { width: auto; height: auto; }
+Saves { align: center middle; background: black 50%; }
+Saves #floating { width: 90; }
+Saves OptionList { height: auto; border: none; padding: 0; background: $panel; }
 Help { align: center middle; background: black 50%; }
 #floating {
     width: 72; max-width: 100%; height: auto; max-height: 90%; padding: 1 2;

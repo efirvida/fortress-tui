@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import secrets
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from fortress_engine.engine.session import GameSession, build_session
@@ -16,6 +17,7 @@ from fortress_engine.events.event_types import (
     EPISODE_STARTED,
     GAME_COMPLETED,
     GAME_OVER,
+    SAVES_LISTED,
     EngineEvent,
 )
 from fortress_engine.persistence.repository import RepositoryError
@@ -47,6 +49,17 @@ class Turn:
 
     lines: tuple[Line, ...]
     events: tuple[EngineEvent, ...] = ()
+
+
+@dataclass(frozen=True)
+class Saved:
+    """A game that was kept: where, and how far it had gone."""
+
+    slot: str
+    episode: str
+    turn: int
+    when: datetime
+    loadable: bool
 
 
 class Game:
@@ -140,9 +153,23 @@ class Game:
             self.session.orchestrator.save_game(SLOT)
         return self._told()
 
-    def load(self) -> Turn:
-        """Go on with the game kept, even once this one is over."""
-        if self.session.orchestrator.load_game(SLOT):
+    @property
+    def saved(self) -> list[Saved]:
+        """The games kept of this world, the last one first."""
+        self.session.orchestrator.list_saves()
+        kept = [
+            Saved(
+                str(save["slot"]), str(save["episode_name"]), int(save["turn_number"]),
+                datetime.fromisoformat(save["saved_at"]).astimezone(), bool(save["loadable"]),
+            )
+            for event in self._told().events if event.type == SAVES_LISTED
+            for save in event.payload["saves"]
+        ]
+        return sorted(kept, key=lambda save: (save.when, save.turn), reverse=True)
+
+    def load(self, slot: str = SLOT) -> Turn:
+        """Go on with a game kept, even once this one is over."""
+        if self.session.orchestrator.load_game(slot):
             self._ending = None
         return self._told()
 

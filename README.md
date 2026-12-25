@@ -41,7 +41,7 @@ fortress-tui ../fortaleza/worlds/zork
 | `F2` `F6` | Panels; the map of where you have been |
 | `F8` | Pictures: still, moving, none (they do not move with sixels, which are too slow for it) |
 | `F3` `F4` `F5` | What the engine says, theme, sound |
-| `Ctrl+S` `Ctrl+L` | Save the game; load it, also after dying |
+| `Ctrl+S` `Ctrl+L` | Save the game; load it, also after dying. With games saved, starting offers to go on with one |
 | `Ctrl+N` `Ctrl+Q` | New game, quit |
 
 What can be typed (saving, undoing, asking for a hint…) is up to each world and its vocabulary: the interface adds no words. The panels need 112 columns; in a narrower terminal they start hidden.

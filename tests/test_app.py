@@ -1,21 +1,23 @@
 """The application, played with the keyboard as a person would."""
 
 import asyncio
+import re
 import runpy
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 from PIL import Image
 from textual import events
 from textual.containers import ScrollableContainer, VerticalScroll
-from textual.widgets import Static
+from textual.widgets import OptionList, Static
 
 from fortress_engine.engine.state import WorldState
 
 from fortress_tui import app as module
-from fortress_tui.app import FortressApp, Help, Map, Reader, Title, main, saves_of
-from fortress_tui.game import Game, Line, Turn
+from fortress_tui.app import FortressApp, Help, Map, Reader, Saves, Title, main, saves_of
+from fortress_tui.game import Game, Line, Saved, Turn
 from fortress_tui.skin import Skin, load_skin
 from tests.conftest import DEMO, WALK
 
@@ -785,6 +787,93 @@ def test_the_keys_that_save_and_load(tmp_path):
         assert isinstance(app.screen, Map)
 
     run(steps, start=start, notes=tmp_path / "notes.json")
+
+
+@pytest.fixture
+def kept(tmp_path):
+    """Start a game when two of it are kept, the last one in slot 2."""
+    path = tmp_path / "saves.db"
+    game = Game(DEMO, seed=1, saves=path)
+    game.play("guardar 1")
+    for command in WALK[:2]:
+        game.play(command)
+    game.play("guardar 2")
+    return lambda: Game(DEMO, seed=1, saves=path)
+
+
+def offered(app):
+    choices = app.screen.query_one(OptionList)
+    return [str(choices.get_option_at_index(n).prompt) for n in range(choices.option_count)]
+
+
+def test_a_game_kept_is_offered_before_starting(kept):
+    async def steps(app, pilot):
+        assert isinstance(app.screen, Saves)
+        window = app.screen.query_one("#floating")
+        assert window.border_title == "Partidas guardadas"
+        assert window.border_subtitle == "↑ ↓ Intro: elegir  ·  Esc: empezar"
+        last, first, start = offered(app)
+        when = r"\d{4}-\d\d-\d\d \d\d:\d\d"
+        name = re.escape(app.game.saved[0].episode)
+        assert re.fullmatch(rf"{name}  ·  turno 2  ·  {when}  ·  ranura 2", last)
+        assert re.fullmatch(rf"{name}  ·  turno 0  ·  {when}  ·  ranura 1", first)
+        assert start == "Empezar desde el principio"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(app.screen_stack) == 1  # neither title nor introduction
+        assert story(app) == ["Partida cargada de la ranura 2.", "Entras en Pasillo."]
+        assert text(app, "#panel-place") == "Pasillo"
+        assert app.query_one("#command").has_focus
+        app.action_new_game()  # that is not asked again
+        await pilot.pause()
+        assert isinstance(app.screen, Title)
+        assert text(app, "#panel-place") == "Celda"
+
+    run(steps, TITLES, titles=True, start=kept)
+
+
+@pytest.mark.parametrize("keys", [["escape"], ["up", "enter"]])
+def test_a_game_kept_may_be_left_there(kept, keys):
+    async def steps(app, pilot):
+        await pilot.press(*keys)
+        await pilot.pause()
+        assert isinstance(app.screen, Title)
+        assert text(app, "#panel-place") == "Celda"
+        assert [save.slot for save in app.game.saved] == ["2", "1"]
+
+    run(steps, TITLES, titles=True, start=kept)
+
+
+def test_a_game_kept_that_does_not_open_leaves_the_beginning(kept, monkeypatch):
+    async def steps(app, pilot):
+        before = story(app)
+        monkeypatch.setattr(app.game.session.orchestrator._save_system, "load",
+                            lambda slot, state: None)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, Title)
+        assert story(app)[:-1] == before
+        assert story(app)[-1] == "No hay partida guardada en la ranura 2."
+
+    run(steps, TITLES, titles=True, start=kept)
+
+
+def test_a_game_of_another_version_is_told_but_cannot_be_chosen(kept, monkeypatch):
+    old = Saved("2", "Uno", 7, datetime(2026, 1, 2, 3, 4), False)
+    monkeypatch.setattr(Game, "saved", [old])
+
+    async def steps(app, pilot):
+        assert offered(app) == [
+            "Uno  ·  turno 7  ·  2026-01-02 03:04  ·  ranura 2"
+            "  (de otra versión, no puede seguir)",
+            "Empezar desde el principio",
+        ]
+        await pilot.press("enter")  # the only one that can be
+        await pilot.pause()
+        assert len(app.screen_stack) == 1
+        assert text(app, "#panel-place") == "Celda"
+
+    run(steps, start=kept)
 
 
 @pytest.fixture

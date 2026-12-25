@@ -26,7 +26,8 @@ from textual.strip import Strip
 from textual.suggester import Suggester
 from textual.theme import Theme
 from textual.widget import Widget
-from textual.widgets import Footer, Input, Static
+from textual.widgets import Footer, Input, OptionList, Static
+from textual.widgets.option_list import Option
 
 from fortress_engine.events.event_types import (
     EPISODE_STARTED,
@@ -36,7 +37,7 @@ from fortress_engine.events.event_types import (
 )
 
 from fortress_tui.atlas import Atlas, draw
-from fortress_tui.game import Game, GameError, Line, Turn
+from fortress_tui.game import Game, GameError, Line, Saved, Turn
 from fortress_tui.i18n import labels
 from fortress_tui.notes import keep, notes_of, recall
 from fortress_tui.pictures import WAYS, Backdrop, Way, way_to_draw
@@ -343,6 +344,44 @@ class Help(ModalScreen[None]):
         self.dismiss()
 
 
+class Saves(ModalScreen[str | None]):
+    """The games kept, to go on with one; gives its slot, or nothing to start."""
+
+    BINDINGS = [Binding("escape", "start", show=False)]
+
+    def __init__(self, saved: list[Saved], words: dict[str, str]) -> None:
+        super().__init__()
+        self._saved = saved
+        self._words = words
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="floating", can_focus=False) as window:
+            window.border_title = self._words["saves"]
+            window.border_subtitle = self._words["choosing"]
+            yield OptionList(
+                *(
+                    Option(Text(self._told(save)), save.slot, disabled=not save.loadable)
+                    for save in self._saved
+                ),
+                Option(Text(self._words["start"])),
+            )
+
+    def _told(self, save: Saved) -> str:
+        said = self._words["saved"].format(
+            episode=save.episode, turn=save.turn, slot=save.slot,
+            when=save.when.strftime("%Y-%m-%d %H:%M"),
+        )
+        return said if save.loadable else self._words["outdated"].format(saved=said)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        self.dismiss(event.option_id)
+
+    def action_start(self) -> None:
+        """Leave the games kept where they are."""
+        self.dismiss(None)
+
+
 class Map(ModalScreen[None]):
     """The places known so far, to walk over with the arrows."""
 
@@ -429,6 +468,7 @@ class FortressApp(App[None]):
         self._pictured = True
         self._titles = titles
         self._credits = self.game.credits  # told once
+        self._offered = False  # the games kept, once too
         self._history = History()
         self._openings = openings(self.game.vocabulary)
         self._recent: deque[EngineEvent] = deque(maxlen=KEPT_EVENTS)
@@ -555,11 +595,34 @@ class FortressApp(App[None]):
         if self._credits:
             self.push_screen(
                 Reader(self.words["credits"], self._credits, self.words["reading"], typed=False),
-                lambda _: self._present(opening),
+                lambda _: self._offer(),
             )
             self._credits = ""
         else:
-            self._present(opening)
+            self._offer()
+
+    def _offer(self) -> None:
+        """Let a game kept go on, when the program starts and there is any."""
+        saved = [] if self._offered else self.game.saved
+        self._offered = True
+        if saved:
+            self.push_screen(Saves(saved, self.words), self._start_or_go_on)
+        else:
+            self._present(self.game.opening)
+
+    def _start_or_go_on(self, slot: str | None) -> None:
+        if slot is None:
+            self._present(self.game.opening)
+            return
+        turn = self.game.load(slot)
+        loaded = any(event.type == GAME_LOADED for event in turn.events)
+        if loaded:  # the beginning is not part of it
+            self._type_all()
+            self._told = Told()
+            self.query_one("#story").remove_children()
+        self._follow(turn)
+        if not loaded:
+            self._present(self.game.opening)
 
     def _ask(self) -> None:
         self.query_one(CommandInput).placeholder = (
