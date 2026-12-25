@@ -2,6 +2,7 @@
 
 import asyncio
 import runpy
+import shutil
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from textual.containers import ScrollableContainer, VerticalScroll
 from textual.widgets import Static
 
 from fortress_tui import app as module
-from fortress_tui.app import FortressApp, Map, Reader, Title, main, saves_of
+from fortress_tui.app import FortressApp, Help, Map, Reader, Title, main, saves_of
 from fortress_tui.game import Game, Line, Turn
 from fortress_tui.skin import Skin, load_skin
 from tests.conftest import DEMO, WALK
@@ -221,16 +222,85 @@ def test_the_keys_while_typing():
     run(steps)
 
 
-def test_help_tells_the_words_and_takes_no_turn():
+def test_help_floats_over_the_game():
+    async def steps(app, pilot):
+        before = story(app)
+        await pilot.press("f1")
+        await pilot.pause()
+        assert isinstance(app.screen, Help)
+        window = app.screen.query_one("#floating")
+        assert (window.border_title, window.border_subtitle) == ("Ayuda", "Cualquier tecla: volver")
+        said = str(app.screen.query_one("#floating Static").render())
+        assert said.startswith("Palabras que se entienden aquí:\natravesar, cruzar, tomar, ")
+        assert ", norte, sur, este, oeste.\n\n  f1  Ayuda\n  ^s  Guardar\n" in said
+        assert "Depurar" not in said
+        await pilot.press("down")  # it all fits: nothing to read further down
+        await pilot.pause()
+        assert not isinstance(app.screen, Help)
+        assert story(app) == before
+        assert app.game.session.state.turn_number == 0
+        await pilot.press("f1")
+        await pilot.pause()
+        await pilot.click("#floating")
+        await pilot.pause()
+        assert not isinstance(app.screen, Help)
+
+    run(steps)
+
+
+def test_help_is_read_with_the_arrows_in_a_small_terminal():
+    async def steps(app, pilot):
+        await pilot.press("f1")
+        await pilot.pause()
+        window = app.screen.query_one("#floating")
+        seen = []
+        for key in ("down", "pagedown", "up", "pageup"):
+            await pilot.press(key)
+            await pilot.pause()
+            seen.append(window.scroll_y)
+        page = window.size.height
+        assert seen == [1, 1 + page, page, 0]
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, Help)
+
+    run(steps, size=(60, 10))
+
+
+def test_help_is_one_more_text_in_the_original_mode():
     async def steps(app, pilot):
         await pilot.press("f1")
         await pilot.pause()
         said = story(app)[-1]
         assert said.startswith("Palabras que se entienden aquí:\natravesar, cruzar, tomar, ")
         assert said.endswith(", norte, sur, este, oeste.")
-        assert app.game.session.state.turn_number == 0
 
-    run(steps)
+    run(steps, original=True)
+
+
+def test_the_credits_go_before_everything_and_only_once(tmp_path):
+    world = tmp_path / "world"
+    shutil.copytree(DEMO, world)
+    with (world / "world.yaml").open("a", encoding="utf-8") as config:
+        config.write("\ncredits: |\n  By Ana.\n")
+
+    async def steps(app, pilot):
+        assert isinstance(app.screen, Reader)
+        assert str(app.screen.query_one("#heading").render()) == "Créditos"
+        assert on_paper(app) == "By Ana."
+        assert app.said == []  # the title waits, and so does its sound
+        await pilot.press("x")
+        await pilot.pause()
+        assert isinstance(app.screen, Title)
+        assert app.said == ["a"]
+        await pilot.press("x")
+        await pilot.pause(0.3)
+        assert len(app.screen_stack) == 1
+        app.action_new_game()
+        await pilot.pause()
+        assert isinstance(app.screen, Title)
+
+    run(steps, TITLES, titles=True, start=lambda: Game(world, seed=1))
 
 
 def test_the_debug_panel_tells_what_the_engine_says():
@@ -443,7 +513,7 @@ def test_the_story_is_typed(monkeypatch):
         for _ in range(5):
             app._type()
         assert in_sight(app)[-1] == "Entras en Pasillo."
-        for key in ("f1", "f4", "ctrl+n"):
+        for key in ("f4", "ctrl+n"):
             await order(app, pilot, "sur")
             assert in_sight(app)[-1] == ""
             await pilot.press(key)

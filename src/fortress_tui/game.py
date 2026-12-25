@@ -99,6 +99,11 @@ class Game:
         return str(self.session.world_config["world_id"])
 
     @property
+    def credits(self) -> str:
+        """Whose the game is, if the world says it."""
+        return str(self.session.world_config.get("credits", "")).strip()
+
+    @property
     def question(self) -> str:
         """What the world asks for each command with, without its mark."""
         return str(self.session.world_config["prompt"]).strip(" \n>")

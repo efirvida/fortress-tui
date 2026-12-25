@@ -272,6 +272,35 @@ class Reader(ModalScreen[None]):
         self.query_one("#text", Static).update(Text(typed))
 
 
+class Help(ModalScreen[None]):
+    """What can be typed and pressed, floating over the game; any key closes it."""
+
+    def __init__(self, heading: str, text: Text, hint: str) -> None:
+        super().__init__()
+        self._heading = heading
+        self._text = text
+        self._hint = hint
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="floating", can_focus=False) as window:
+            window.border_title = self._heading
+            window.border_subtitle = self._hint
+            yield Static(self._text)
+
+    def on_key(self, event: events.Key) -> None:
+        event.stop()
+        window = self.query_one("#floating", VerticalScroll)
+        if event.key in ("up", "down", "pageup", "pagedown") and window.max_scroll_y:
+            far = window.size.height if event.key.startswith("page") else 1
+            back = event.key in ("up", "pageup")
+            window.scroll_relative(y=-far if back else far, animate=False)
+        else:
+            self.dismiss()
+
+    def on_click(self) -> None:
+        self.dismiss()
+
+
 class Map(ModalScreen[None]):
     """The places known so far, to walk over with the arrows."""
 
@@ -353,6 +382,7 @@ class FortressApp(App[None]):
         self._told = Told()
         self._notes = notes
         self._titles = titles
+        self._credits = self.game.credits  # told once
         self._history = History()
         self._openings = openings(self.game.vocabulary)
         self._recent: deque[EngineEvent] = deque(maxlen=KEPT_EVENTS)
@@ -457,8 +487,16 @@ class FortressApp(App[None]):
         command.disabled = False
         self._ask()
         command.focus()
-        self._tell(self.game.opening)
-        self._present(self.game.opening)
+        opening = self.game.opening
+        self._tell(opening)
+        if self._credits:
+            self.push_screen(
+                Reader(self.words["credits"], self._credits, self.words["reading"], typed=False),
+                lambda _: self._present(opening),
+            )
+            self._credits = ""
+        else:
+            self._present(opening)
 
     def _ask(self) -> None:
         self.query_one(CommandInput).placeholder = (
@@ -650,11 +688,17 @@ class FortressApp(App[None]):
         """Tell the words of the world; no turn goes by."""
         if len(self.screen_stack) > 1:
             return  # something goes before the game
-        self._type_all()
-        self._read_from(self._write(Line(
-            "system_message",
-            self.words["help"].replace("{words}", ", ".join(self._openings)),
-        )))
+        said = self.words["help"].replace("{words}", ", ".join(self._openings))
+        if not self.skin.extras:
+            self._type_all()
+            self._read_from(self._write(Line("system_message", said)))
+            return
+        text = Text(said + "\n")
+        for key, bindings in self._bindings.key_to_bindings.items():
+            if bindings[0].show:
+                text.append(f"\n{self.get_key_display(bindings[0]):>4}  ", f"bold {self.skin.colors.accent}")
+                text.append(bindings[0].description)
+        self.push_screen(Help(self.words["key_help"], text, self.words["closing"]))
 
     def action_panels(self) -> None:
         """Show or hide the side."""
