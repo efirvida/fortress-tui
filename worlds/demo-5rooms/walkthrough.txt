@@ -1,0 +1,11 @@
+tomar llave
+norte
+abrir puerta con llave
+este
+leer libro
+oeste
+oeste
+tomar cuchillo
+norte
+cortar enredaderas con cuchillo
+norte

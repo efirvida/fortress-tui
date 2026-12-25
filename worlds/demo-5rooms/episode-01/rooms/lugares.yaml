@@ -1,0 +1,24 @@
+- entity_id: "celda"
+  type: "lugar"
+  name: "Celda"
+  components: {description: "Una celda pequeña y húmeda. Una grieta en el techo da la única luz. La puerta está al norte."}
+- entity_id: "pasillo"
+  type: "lugar"
+  name: "Pasillo"
+  components: {description: "Antorchas que parpadean. Al este hay una puerta con candado; al oeste, olor a comida; al sur, tu celda."}
+- entity_id: "biblioteca"
+  type: "lugar"
+  name: "Biblioteca"
+  components: {description: "Estantes llenos de polvo. Se sale por el oeste."}
+- entity_id: "cocina"
+  type: "lugar"
+  name: "Cocina"
+  components: {description: "Ollas colgadas y una mesa de piedra. Al norte se ve un jardín; al este está el pasillo."}
+- entity_id: "jardin"
+  type: "lugar"
+  name: "Jardín"
+  components: {description: "Un jardín salvaje. Al norte, detrás de las enredaderas, se adivina un camino. Al sur está la cocina."}
+- entity_id: "camino"
+  type: "lugar"
+  name: "Camino"
+  components: {description: "El camino que se aleja."}

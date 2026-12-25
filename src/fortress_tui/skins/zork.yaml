@@ -1,0 +1,17 @@
+# Zork I, II and III: white on blue, as many read them in the eighties, and the
+# status line of the original.  It had no sounds, so neither has this.
+colors:
+  primary: "#c8c8c8"
+  accent: "#ffffff"
+  foreground: "#e0e0e0"
+  background: "#0000a0"
+  panel: "#00007a"
+styles:
+  command: "bold bright_white"
+  heading: "bold bright_white"
+  error_output: ""
+# What is around, or a way not walked yet, would give away what the text only
+# hints at.
+panels: [place, carried, exits, map]
+exits: visited
+counters: {Score: score, Moves: moves}

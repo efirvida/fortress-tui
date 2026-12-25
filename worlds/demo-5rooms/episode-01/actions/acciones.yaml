@@ -1,0 +1,24 @@
+- hyper_edge_id: "abrir_candado"
+  name: "Abrir el candado"
+  clique: {subject: "player", verb: "abrir", target: "puerta", instrument: "llave", flag_not: "candado_abierto"}
+  operators: [{type: "FLAG", flag: "candado_abierto", value: true}]
+  output: "La llave gira a la segunda. La puerta queda abierta."
+- hyper_edge_id: "abrir_candado_no"
+  name: "Abrir el candado sin llave"
+  priority: -1
+  clique: {subject: "player", verb: "abrir", target: "puerta"}
+  output: "Tiras de ella, pero hay un candado: ABRIR PUERTA CON algo."
+- hyper_edge_id: "cortar_enredaderas"
+  name: "Cortar las enredaderas"
+  clique: {subject: "player", verb: "cortar", target: "enredaderas", instrument: "cuchillo", flag_not: "paso_libre"}
+  operators: [{type: "FLAG", flag: "paso_libre", value: true}]
+  output: "Cortas hasta que asoma el camino."
+- hyper_edge_id: "cortar_no"
+  name: "Cortar sin decir con qué"
+  priority: -1
+  clique: {subject: "player", verb: "cortar"}
+  output: "¿Con qué? Di, por ejemplo, CORTAR ENREDADERAS CON algo."
+- hyper_edge_id: "cortar_mas"
+  name: "Cortar lo que ya está cortado"
+  clique: {subject: "player", verb: "cortar", target: "enredaderas", flag: "paso_libre"}
+  output: "Ya hay paso de sobra."

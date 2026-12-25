@@ -1,0 +1,21 @@
+# Una skin pequeña que usa un poco de todo: cópiela para empezar la suya.
+# Todo es opcional; vea «Skins» en el README.
+colors: {primary: "#5faf87", accent: "#ffd787", background: "#101512", panel: "#18211c"}
+styles: {episode_started: "italic"}
+side: left
+titles:
+  episode-01:
+    - {text: "C I N C O   H A B I T A C I O N E S", style: "bold green", play: comienzo, seconds: 3}
+sounds:
+  comienzo:
+    - {hz: 262, ms: 120}
+    - {hz: 330, ms: 120}
+    - {hz: 392, ms: 240}
+  tope: [{glide: [300, 60, -20], ms: 8}]
+  fuga:
+    - {sound: comienzo, times: 2}
+    - {hz: 523, ms: 500}
+cues:
+  # Un paso que no se abre: `where` compara con lo que cuenta el evento.
+  - {event: error_output, where: {error_code: blocked}, play: tope}
+  - {event: episode_completed, play: fuga}

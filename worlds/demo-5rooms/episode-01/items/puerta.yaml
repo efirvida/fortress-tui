@@ -1,0 +1,5 @@
+entity_id: "puerta"
+type: "cosa"
+name: "Puerta con candado"
+components: {portable: false, description: "El candado está tan oxidado como tu suerte."}
+spatial_anchor: "pasillo"

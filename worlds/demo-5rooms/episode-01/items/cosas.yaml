@@ -1,0 +1,20 @@
+- entity_id: "llave"
+  type: "cosa"
+  name: "Llave oxidada"
+  components: {weight: 1, description: "Vieja, pero entera. Podría abrir un candado."}
+  spatial_anchor: "celda"
+- entity_id: "cuchillo"
+  type: "cosa"
+  name: "Cuchillo de cocina"
+  components: {weight: 2, description: "Afilado."}
+  spatial_anchor: "cocina"
+- entity_id: "libro"
+  type: "cosa"
+  name: "Libro abierto"
+  components: {weight: 3, description: "«Quien quiera salir, que corte por el jardín.»"}
+  spatial_anchor: "biblioteca"
+- entity_id: "enredaderas"
+  type: "cosa"
+  name: "Enredaderas"
+  components: {portable: false, description: "Gruesas como un brazo. Tapan el camino del norte."}
+  spatial_anchor: "jardin"

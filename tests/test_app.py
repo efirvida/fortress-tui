@@ -1,0 +1,330 @@
+"""The application, played with the keyboard as a person would."""
+
+import asyncio
+import runpy
+from pathlib import Path
+
+import pytest
+from textual.containers import VerticalScroll
+from textual.widgets import Static
+
+from fortress_tui import app as module
+from fortress_tui.app import FortressApp, Title, main, saves_of
+from fortress_tui.game import Game
+from fortress_tui.skin import Skin, load_skin
+from tests.conftest import DEMO, WALK
+
+ROOMY = (120, 40)
+
+
+def run(steps, skin=None, size=ROOMY, **options):
+    """Run *steps*, a coroutine that takes the app and its pilot."""
+
+    async def session():
+        options.setdefault("titles", False)
+        app = FortressApp(lambda: Game(DEMO, seed=1), skin or Skin(), **options)
+        said = []
+        app.speaker.play = said.extend
+        app.said = said
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            await steps(app, pilot)
+
+    asyncio.run(session())
+
+
+async def order(app, pilot, *orders):
+    for text in orders:
+        app.query_one("#command").value = text
+        await pilot.press("enter")
+        await pilot.pause()
+
+
+def text(app, selector):
+    return str(app.query_one(selector, Static).render())
+
+
+def story(app):
+    return [str(line.render()) for line in app.query(".line")]
+
+
+def test_the_whole_game():
+    async def steps(app, pilot):
+        assert story(app)[1] == "Entras en Celda."
+        assert text(app, "#bar") == " Cinco habitaciones   Turno: 0"
+        await order(app, pilot, *WALK)
+        assert story(app)[-4:] == [
+            "Entras en Camino.",
+            "El viento te da en la cara. ¡Estás fuera!",
+            "Has completado la aventura.",
+            "La partida ha terminado: Ctrl+N empieza otra, Ctrl+Q sale.",
+        ]
+        assert app.query_one("#command").disabled
+        assert app.said == ["fuga"]
+        await pilot.press("ctrl+n")
+        await pilot.pause()
+        assert story(app)[1:] == ["Entras en Celda."]
+        assert not app.query_one("#command").disabled
+        assert not app.game.is_over
+
+    run(steps, load_skin("demo_5rooms"))
+
+
+def test_the_panels():
+    async def steps(app, pilot):
+        await order(app, pilot, "tomar llave", "norte")
+        assert text(app, "#panel-place") == "Pasillo"
+        assert text(app, "#panel-things") == "Puerta con candado"
+        assert text(app, "#panel-carried") == "Llave oxidada"
+        assert text(app, "#panel-exits") == "sur → Celda\neste → ?\noeste → ?"
+        assert text(app, "#panel-map") == "■\n│\n□"
+        assert str(app.query_one("#panel-exits").border_title) == "Salidas"
+
+    run(steps)
+
+
+def test_a_skin_chooses_what_is_shown_and_where():
+    async def steps(app, pilot):
+        assert [w.id for w in app.query(".panel")] == ["panel-carried"]
+        assert text(app, "#panel-carried") == "nada"
+        assert app.query_one("#side").region.x == 0
+        assert text(app, "#bar") == " Cinco habitaciones   Llaves: 0"
+        assert app.current_theme.primary == "#ff0000"
+
+    run(steps, Skin(
+        panels=["carried"], side="left", counters={"Llaves": "llaves"},
+        colors={"primary": "#ff0000"},
+    ))
+
+
+def test_without_panels_there_is_no_side():
+    async def steps(app, pilot):
+        assert not app.query_one("#side").display
+        await pilot.press("f2")
+        assert not app.query_one("#side").display
+
+    run(steps, Skin(panels=[]))
+
+
+def test_a_narrow_terminal_is_for_the_text():
+    async def steps(app, pilot):
+        side = app.query_one("#side")
+        assert not side.display
+        await pilot.press("f2")
+        assert side.display
+        await pilot.press("f2")
+        assert not side.display
+        assert app.query_one("#story").content_region.width >= 78
+
+    run(steps, size=(80, 24))
+
+
+def test_with_panels_the_text_still_has_its_width():
+    async def steps(app, pilot):
+        assert app.query_one("#side").display
+        assert app.query_one("#story").content_region.width >= 78
+
+    run(steps, size=(module.ROOMY, 24))
+
+
+def test_a_long_answer_is_read_from_its_beginning():
+    async def steps(app, pilot):
+        app.game.session.state.get_entity("llave").components["description"] = (
+            "\n".join(f"línea {n}" for n in range(60))
+        )
+        await order(app, pilot, "examinar llave")
+        await pilot.pause(0.1)
+        window = app.query_one("#story", VerticalScroll)
+        asked = list(app.query(".line"))[-2]
+        assert str(asked.render()) == "> examinar llave"
+        assert asked.region.y == window.region.y
+        await pilot.press("pagedown")
+        await pilot.pause(0.1)
+        assert asked.region.y < window.region.y
+        await pilot.press("pageup")
+        await pilot.pause(0.1)
+        assert window.scroll_y == 0
+
+    run(steps)
+
+
+def test_only_the_last_texts_are_kept(monkeypatch):
+    monkeypatch.setattr(module, "KEPT_TEXTS", 3)
+
+    async def steps(app, pilot):
+        await order(app, pilot, "norte", "sur")
+        assert story(app) == ["Entras en Pasillo.", "> sur", "Entras en Celda."]
+
+    run(steps)
+
+
+def test_a_first_line_that_names_the_place_stands_out():
+    async def steps(app, pilot):
+        app.game.session.state.get_entity("llave").components["description"] = "Celda\nUna."
+        await order(app, pilot, "examinar llave")
+        shown = list(app.query(".line"))[-1].render()
+        assert str(shown) == "Celda\nUna."
+        assert [(s.start, s.end) for s in shown.spans if s.style] [-1] == (0, 5)
+
+    run(steps)
+
+
+def test_the_keys_while_typing():
+    async def steps(app, pilot):
+        command = app.query_one("#command")
+        assert command.placeholder == "¿Qué hace?"
+        await pilot.press("enter")
+        assert app.game.session.state.turn_number == 0
+        await pilot.press("t", "o")
+        await pilot.pause()
+        await pilot.press("tab")
+        assert command.value == "tomar"
+        await pilot.press("space", "l")
+        await pilot.pause()
+        await pilot.press("tab", "enter")
+        await pilot.pause()
+        assert story(app)[-2:] == ["> tomar llave oxidada", "Tomas: Llave oxidada."]
+        await pilot.press("up")
+        assert command.value == "tomar llave oxidada"
+        await pilot.press("down")
+        assert command.value == ""
+
+    run(steps)
+
+
+def test_the_debug_panel_tells_what_the_engine_says():
+    async def steps(app, pilot):
+        debug = app.query_one("#debug")
+        assert not debug.display
+        await order(app, pilot, "tomar llave", "norte", "abrir puerta con llave")
+        await pilot.press("f3")
+        assert debug.display
+        first, last = text(app, "#debug").split("\n")[:2]
+        assert first == "episode-01 · 3 · candado_abierto=True"
+        assert last.startswith("turn_ended {")
+        await pilot.press("f3")
+        assert not debug.display
+
+    run(steps)
+
+
+def test_the_themes_go_round():
+    async def steps(app, pilot):
+        seen = [app.theme]
+        for _ in range(3):
+            await pilot.press("f4")
+            seen.append(app.theme)
+        assert seen == ["game", "textual-dark", "textual-light", "game"]
+
+    run(steps)
+
+
+def test_muting():
+    async def steps(app, pilot):
+        await pilot.press("f5")
+        assert app.speaker.muted
+        await pilot.press("f5")
+        assert not app.speaker.muted
+        await pilot.pause()
+        assert [n.message for n in app._notifications] == ["Sin sonido", "Con sonido"]
+
+    run(steps, player=["play"])
+
+
+def test_muting_what_cannot_sound():
+    async def steps(app, pilot):
+        await pilot.press("f5")
+        await pilot.pause()
+        assert [n.message for n in app._notifications] == [
+            "No hay ningún programa que reproduzca sonidos"
+        ]
+
+    run(steps)
+
+
+TITLES = Skin(
+    sounds={"a": [{"hz": 9}]},
+    titles={"episode-01": [
+        {"text": "One", "play": "a", "seconds": 60}, {"text": "Two", "seconds": 0.05},
+    ]},
+)
+
+
+def test_the_title_goes_on_with_a_key_and_by_itself():
+    async def steps(app, pilot):
+        assert isinstance(app.screen, Title)
+        app.action_new_game()  # not while a title is on
+        assert isinstance(app.screen, Title)
+        assert str(app.screen.query_one("#page").render()) == "One"
+        assert str(app.screen.query_one("#hint").render()) == "Pulse una tecla"
+        assert app.said == ["a"]
+        await pilot.press("ctrl+n")  # not while the title is on
+        await pilot.press("x")
+        await pilot.pause(0.3)
+        assert not isinstance(app.screen, Title)
+
+    run(steps, TITLES, titles=True)
+
+
+def test_the_title_goes_on_with_the_mouse():
+    async def steps(app, pilot):
+        await pilot.click("#page")
+        await pilot.click("#page")
+        await pilot.pause()
+        assert not isinstance(app.screen, Title)
+
+    run(steps, TITLES, titles=True)
+
+
+def test_each_page_is_turned_once():
+    async def steps(app, pilot):
+        title = app.screen
+        title._turn(0)  # a timer that arrives late
+        assert title._page == 0
+
+    run(steps, TITLES, titles=True)
+
+
+def test_a_new_episode_shows_its_title():
+    async def steps(app, pilot):
+        from fortress_engine.events.event_types import EPISODE_STARTED, EngineEvent
+
+        play = app.game.session.orchestrator.execute_turn
+
+        def next_episode(order):
+            play(order)
+            app.game.session.event_bus.emit(EngineEvent.create(EPISODE_STARTED, 0, {}))
+
+        app.game.session.orchestrator.execute_turn = next_episode
+        app._titles = True
+        await order(app, pilot, "mirar")
+        assert isinstance(app.screen, Title)
+
+    run(steps, TITLES)
+
+
+def test_the_command_line(monkeypatch, tmp_path, capsys):
+    seen = []
+    monkeypatch.setattr(FortressApp, "run", lambda self: seen.append(self))
+    monkeypatch.setattr(module, "find_player", lambda: ["play"])
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    main([str(DEMO)])
+    main([str(DEMO), "--mute", "--no-titles", "--seed", "3",
+          "--saves", str(tmp_path / "x.db")])
+    assert [a.speaker.can_play for a in seen] == [True, False]
+    assert [a._titles for a in seen] == [True, False]
+    assert seen[0].skin == load_skin("demo_5rooms")
+    assert seen[1].game.session.state.chance == "3"
+    assert saves_of("demo-5rooms") == tmp_path / ".local/share/fortress-tui/demo-5rooms.db"
+    assert saves_of("demo-5rooms").parent.is_dir()
+    with pytest.raises(SystemExit, match=r"^fortress-tui: world\.yaml not found at "):
+        main([str(tmp_path)])
+    with pytest.raises(SystemExit, match="^fortress-tui: .*No such file"):
+        main([str(DEMO), "--skin", str(tmp_path / "none.yaml")])
+
+
+def test_it_runs_as_a_module(monkeypatch):
+    called = []
+    monkeypatch.setattr(module, "main", lambda: called.append(True))
+    runpy.run_module("fortress_tui", run_name="__main__")
+    assert called == [True]
