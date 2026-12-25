@@ -10,6 +10,7 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Literal
 
 from fortress_engine.engine.graph import DualGraphEngine
 from fortress_engine.engine.perception import perceive
@@ -97,17 +98,31 @@ def place_of(game: Game) -> str | None:
     return place.entity_id if place is not None else None
 
 
-def listed(text: str, names: Iterable[str], mark: str) -> str:
-    """Put *mark* before the lines of a list: after a colon, each a name."""
+Part = Literal["text", "list", "item"]
+
+
+def parts(text: str, names: Iterable[str]) -> list[tuple[Part, str]]:
+    """Return the lines of *text* and what each is.
+
+    A list is a line that ends with a colon and the names that follow it.
+    """
     known = {_plain(name) for name in names}
-    lines = text.split("\n")
-    in_list = False
-    for number, line in enumerate(lines):
+    found: list[tuple[Part, str]] = []
+    for line in text.split("\n"):
+        after_colon = bool(found) and found[-1][1].rstrip().endswith(":")
+        in_list = after_colon or (bool(found) and found[-1][0] == "item")
         if in_list and _plain(line.partition("(")[0]) in known:
-            lines[number] = mark + line
+            if after_colon:
+                found[-1] = ("list", found[-1][1])
+            found.append(("item", line))
         else:
-            in_list = line.rstrip().endswith(":")
-    return "\n".join(lines)
+            found.append(("text", line))
+    return found
+
+
+def same(one: str, other: str) -> bool:
+    """Tell whether two names differ only in capitals, accents or spaces."""
+    return _plain(one) == _plain(other)
 
 
 def look(

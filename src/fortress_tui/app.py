@@ -36,7 +36,7 @@ from fortress_tui.game import Game, GameError, Line, Turn
 from fortress_tui.i18n import labels
 from fortress_tui.notes import keep, notes_of, recall
 from fortress_tui.reading import pages, same_place
-from fortress_tui.scene import Scene, Told, listed, look
+from fortress_tui.scene import Scene, Told, look, parts, same
 from fortress_tui.skin import Page, Skin, SkinError, load_skin
 from fortress_tui.sound import Speaker, cues_for, find_player
 from fortress_tui.words import History, complete, names_in, openings
@@ -50,8 +50,9 @@ ROOMY = 112
 PAPER = 80
 TYPING_PACE = 1 / 30
 TYPED_AT_ONCE = 4
-OWN_THEME = "game"
-THEMES = (OWN_THEME, "textual-dark", "textual-light")
+#: The theme of the game, enriched and original.
+OWN_THEMES = ("game", "game-original")
+THEMES = ("textual-dark", "textual-light")
 
 
 class Words(Suggester):
@@ -140,20 +141,74 @@ class Title(ModalScreen[None]):
             self.set_timer(page.seconds, lambda: self._turn(number + 1))
 
 
+class Paragraph(Static):
+    """A text of the story that knows what it says, to be dressed again."""
+
+    def __init__(self, line: Line, around: Scene, place: str | None) -> None:
+        super().__init__(classes=f"line {line.kind}")
+        self.line = line
+        self.ways = [way.name for way in around.exits]
+        self.names = [*around.things, *around.carried, *self.ways]
+        self.place = place
+
+    def dress(self, skin: Skin) -> Text:
+        """Return the text as *skin* shows it."""
+
+        def style(part: str) -> Style:
+            return Style.parse(skin.style_of(part) if skin.extras else "")
+
+        text = Text(style=Style.parse(skin.style_of(self.line.kind)))
+        said = self.line.text.strip("\n")
+        if self.line.kind == "command":
+            return text.append(f"{skin.prompt} {said}")
+        before = None
+        apart = False
+        for part, line in parts(said, self.names):
+            if before is not None:
+                text.append("\n")
+                # A list, and what follows it, stand apart.
+                if apart or skin.spaced and line and (before, part) not in (
+                    ("text", "text"), ("list", "item"), ("item", "item")
+                ):
+                    text.append("\n")
+                apart = False
+            if part == "item":
+                name = line.partition(" (")[0]
+                way = any(same(name, one) for one in self.ways)
+                text.append(skin.item)
+                text.append(line, style("way" if way else "thing"))
+            elif part == "list":
+                text.append(line, style("list"))
+            elif before is None and self.place and self.place in line:
+                start, name, end = line.partition(self.place)
+                text.append(start)
+                text.append(name, Style.parse(skin.style_of("heading"))
+                            if name == line else style("place"))
+                text.append(end)
+                apart = skin.spaced and bool(end)
+            else:
+                text.append(line)
+            before = part
+        return text
+
+
 class Reader(ModalScreen[None]):
     """A long text typed page by page, on a screen of its own.
 
     A key finishes the page being typed, or turns it; Escape goes to the game.
     """
 
-    def __init__(self, heading: str, text: str, hint: str) -> None:
+    def __init__(
+        self, heading: str, text: str, hint: str, typed: bool = True
+    ) -> None:
         super().__init__()
         self._heading = heading
         self._text = text
         self._hint = hint
         self._pages: list[str] = []
         self._page = 0
-        self._typed = 0
+        self._start = 0 if typed else len(text)
+        self._typed = self._start
 
     def compose(self) -> ComposeResult:
         yield Static(self._heading, id="heading")
@@ -199,7 +254,7 @@ class Reader(ModalScreen[None]):
             self._typed = len(self._pages[self._page])
         elif self._page + 1 < len(self._pages):
             self._page += 1
-            self._typed = 0
+            self._typed = self._start
         else:
             self.dismiss()
             return
@@ -277,10 +332,12 @@ class FortressApp(App[None]):
         titles: bool = True,
         game: Game | None = None,
         notes: Path | None = None,
+        original: bool = False,
     ) -> None:
         self._start = start
         self.game = game or start()
-        self.skin = skin
+        self._skins = (skin, skin.as_original())
+        self.skin = self._skins[original]
         self.words = labels(self.game.language, skin.labels)
         super().__init__()
         self.title = self.game.name
@@ -292,7 +349,7 @@ class FortressApp(App[None]):
         self._history = History()
         self._openings = openings(self.game.vocabulary)
         self._recent: deque[EngineEvent] = deque(maxlen=KEPT_EVENTS)
-        self._untyped: deque[tuple[Static, Text]] = deque()
+        self._untyped: deque[tuple[Paragraph, Text]] = deque()
         self._letters = 0  # already typed of the first of them
         # Shown at the foot, so they speak the language of the world.
         for key, action, label in (
@@ -302,6 +359,7 @@ class FortressApp(App[None]):
             ("f4", "theme", "key_theme"),
             ("f5", "sound", "key_sound"),
             ("f6", "map", "map"),
+            ("f7", "mode", "key_mode"),
             ("ctrl+n", "new_game", "key_new"),
             ("ctrl+q", "quit", "key_quit"),
         ):
@@ -312,51 +370,87 @@ class FortressApp(App[None]):
     # -- What there is ------------------------------------------------------
 
     def compose(self) -> ComposeResult:
+        rich = self._skins[0]
         side = Vertical(
-            *(Static(id=f"panel-{name}", classes="panel") for name in self.skin.panels),
+            *(Static(id=f"panel-{name}", classes="panel") for name in rich.panels),
             id="side",
         )
         middle = [VerticalScroll(id="story", can_focus=False), side]
+        yield Static(id="top")
         yield Static(id="bar")
-        yield Horizontal(*(middle if self.skin.side == "right" else middle[::-1]))
+        yield Horizontal(
+            *(middle if rich.side == "right" else middle[::-1]), id="middle"
+        )
         yield Static(id="debug")
-        yield CommandInput(self._history, Words(self._finish))
+        yield Horizontal(
+            Static(id="prompt"),
+            CommandInput(self._history, Words(self._finish)),
+            id="order",
+        )
+        yield Static(id="bottom")
         yield Footer()
 
     def on_mount(self) -> None:
-        colors = self.skin.colors
-        self.register_theme(Theme(
-            name=OWN_THEME,
-            primary=colors.primary,
-            accent=colors.accent,
-            foreground=colors.foreground,
-            background=colors.background,
-            surface=colors.background,
-            panel=colors.panel,
-            dark=colors.dark,
-        ))
-        self.theme = OWN_THEME
-        for name in self.skin.panels:
+        for own, skin in zip(OWN_THEMES, self._skins):
+            colors = skin.colors
+            self.register_theme(Theme(
+                name=own,
+                primary=colors.primary,
+                accent=colors.accent,
+                foreground=colors.foreground,
+                background=colors.background,
+                surface=colors.background,
+                panel=colors.panel,
+                dark=colors.dark,
+            ))
+        self._dress()
+        for name in self._skins[0].panels:
             self.query_one(f"#panel-{name}").border_title = self.words[name]
         self.query_one("#debug").display = False
-        if self.skin.typed:
+        if self._skins[0].typed or self._skins[1].typed:
             self.set_interval(TYPING_PACE, self._type)
         self._begin()
 
     def on_resize(self, event: events.Resize) -> None:
         """Make room for the text in a narrow terminal."""
-        self.query_one("#side").display = (
-            bool(self.skin.panels) and event.size.width >= ROOMY
-        )
+        self._make_room(event.size.width)
+
+    def _make_room(self, width: int) -> None:
+        self.query_one("#side").display = bool(self.skin.panels) and width >= ROOMY
+
+    @property
+    def _own_theme(self) -> str:
+        return OWN_THEMES[self._skins.index(self.skin)]
+
+    def _dress(self) -> None:
+        """Put on the skin of the mode in use."""
+        skin = self.skin
+        self.theme = self._own_theme
+        self.screen_stack[0].set_class(not skin.extras, "plain")
+        self.query_one("#bar").display = skin.bar
+        self.query_one(Footer).display = skin.extras
+        self.query_one("#prompt", Static).update(Text(skin.prompt))
+        for edge in ("#top", "#bottom"):
+            band = self.query_one(edge, Static)
+            band.display = bool(skin.edge)
+            band.update(Text("▓" * 500, style=Style.parse(skin.edge), no_wrap=True))
+        for part in ("#top", "#bar", "#middle", "#order", "#bottom"):
+            self.query_one(part).styles.max_width = skin.columns or None
+        self._make_room(self.size.width)
 
     def _begin(self) -> None:
         """Show a game that has just started."""
         command = self.query_one(CommandInput)
         command.disabled = False
-        command.placeholder = self.game.question or self.words["question"]
+        self._ask()
         command.focus()
         self._tell(self.game.opening)
         self._present(self.game.opening)
+
+    def _ask(self) -> None:
+        self.query_one(CommandInput).placeholder = (
+            (self.game.question or self.words["question"]) if self.skin.extras else ""
+        )
 
     # -- What happens -------------------------------------------------------
 
@@ -368,7 +462,7 @@ class FortressApp(App[None]):
         if not command:
             return
         self._history.add(command)
-        asked = self._write(Line("command", f"> {command}"))
+        asked = self._write(Line("command", command))
         self._told.hear(self.game, [command])  # also where it is typed
         turn = self.game.play(command)
         self._note(turn)
@@ -392,29 +486,32 @@ class FortressApp(App[None]):
 
     def _tell(self, turn: Turn, command: str = "") -> None:
         self._told.hear(self.game, [command, *(line.text for line in turn.lines)])
-        self.scene = look(
-            self.game, self.skin, told=self._told if self.skin.reveal == "told" else None
-        )
+        self._look()
         around = look(self.game, self.skin.model_copy(update={"exits": "all"}))
-        names = (*around.things, *around.carried, *(way.name for way in around.exits))
         for line in turn.lines:
             if self.skin.introduction and line.kind == EPISODE_STARTED:
                 line = Line(line.kind, line.text.strip().rpartition("\n\n")[2])
-            line = Line(line.kind, listed(line.text, names, self.skin.item))
-            self._write(line, self.skin.typed)
-        if not self._untyped:  # else, once it is typed
+            self._write(line, self.skin.typed, around)
+        self._show_scene()
+
+    def _look(self) -> None:
+        self.scene = look(
+            self.game, self.skin, told=self._told if self.skin.reveal == "told" else None
+        )
+
+    def _show_scene(self) -> None:
+        if not self._untyped and self.scene is not None:  # else, once it is typed
             self._refresh_panels(self.scene)
 
-    def _write(self, line: Line, typed: bool = False) -> Static:
+    def _write(
+        self, line: Line, typed: bool = False, around: Scene | None = None
+    ) -> Paragraph:
         """Add a text to the story, at once or to be *typed*."""
         story = self.query_one("#story", VerticalScroll)
-        text = Text(
-            line.text.strip("\n"), style=Style.parse(self.skin.style_of(line.kind))
-        )
-        first = line.text.strip("\n").partition("\n")[0]
-        if self.scene is not None and first == self.scene.place:
-            text.stylize(Style.parse(self.skin.style_of("heading")), 0, len(first))
-        shown = Static(self._hide(text, 0) if typed else text, classes="line")
+        assert self.scene is not None  # nothing is told before there is a scene
+        shown = Paragraph(line, around or self.scene, self.scene.place)
+        text = shown.dress(self.skin)
+        shown.update(self._hide(text, 0) if typed else text)
         if typed:
             self._untyped.append((shown, text))
         story.mount(shown)
@@ -446,17 +543,15 @@ class FortressApp(App[None]):
             shown.update(text)
             self._untyped.popleft()
             self._letters = 0
-            if not self._untyped and self.scene is not None:
-                self._refresh_panels(self.scene)
+            self._show_scene()
 
     def _type_all(self) -> None:
         """Show at once whatever was still to be typed."""
         for shown, text in self._untyped:
             shown.update(text)
-        if self._untyped and self.scene is not None:
-            self._refresh_panels(self.scene)
         self._untyped.clear()
         self._letters = 0
+        self._show_scene()
 
     def _read_from(self, line: Static) -> None:
         """Leave the end in sight, or *line* on top if what follows is longer."""
@@ -471,7 +566,8 @@ class FortressApp(App[None]):
         # What is on top is seen first.
         if self.skin.introduction and told:
             self.push_screen(Reader(
-                self.words["introduction"], "\n\n".join(told), self.words["reading"]
+                self.words["introduction"], "\n\n".join(told), self.words["reading"],
+                typed=self.skin.extras,
             ))
         titles = self.skin.titles.get(self.game.episode_id, [])
         if self._titles and titles:
@@ -551,7 +647,7 @@ class FortressApp(App[None]):
 
     def action_map(self) -> None:
         """Show the places known so far."""
-        if len(self.screen_stack) > 1:
+        if len(self.screen_stack) > 1 or not self.skin.extras:
             return  # something goes before the game
         self._type_all()  # the map does not get ahead of the story
         self.push_screen(Map(
@@ -569,7 +665,22 @@ class FortressApp(App[None]):
     def action_theme(self) -> None:
         """Go to the next theme: that of the game, a dark and a light one."""
         self._type_all()  # what is hidden has the colour of the old one
-        self.theme = THEMES[(THEMES.index(self.theme) + 1) % len(THEMES)]
+        themes = (self._own_theme, *THEMES)
+        self.theme = themes[(themes.index(self.theme) + 1) % len(themes)]
+
+    def action_mode(self) -> None:
+        """Go from the enriched mode to the original one, or back."""
+        if len(self.screen_stack) > 1:
+            return  # something goes before the game
+        self._type_all()
+        self.skin = self._skins[1 - self._skins.index(self.skin)]
+        self._dress()
+        for line in self.query(Paragraph):
+            line.update(line.dress(self.skin))
+        self._look()
+        self._show_scene()
+        self._ask()
+        self.notify(self.words["mode_rich" if self.skin.extras else "mode_original"])
 
     def action_sound(self) -> None:
         """Mute, or stop being muted."""
@@ -618,6 +729,9 @@ def main(arguments: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--no-titles", action="store_true", help="skip the pages before episodes"
     )
+    parser.add_argument(
+        "--original", action="store_true", help="show the game as when published"
+    )
     args = parser.parse_args(arguments)
 
     saves = args.saves or saves_of(Path(args.world).resolve().name)
@@ -638,4 +752,5 @@ def main(arguments: Sequence[str] | None = None) -> None:
         titles=not args.no_titles,
         game=game,
         notes=notes_of(saves),
+        original=args.original,
     ).run()

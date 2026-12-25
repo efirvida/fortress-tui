@@ -3,7 +3,7 @@
 import pytest
 from fortress_engine.engine.graph import MacroEdge
 
-from fortress_tui.scene import Exit, Scene, Told, draw_map, listed, look
+from fortress_tui.scene import Exit, Scene, Told, draw_map, look, parts
 from fortress_tui.skin import Skin
 
 
@@ -82,11 +82,12 @@ def test_nowhere_nothing_is_learnt(game):
 
 
 def test_only_the_names_after_a_colon_are_a_list():
-    text = "Roble\nUsted ve:\nRoble\nMaza (39)\nY nada más.\nMaza"
-    assert listed(text, ["maza", "Roble"], "- ") == (
-        "Roble\nUsted ve:\n- Roble\n- Maza (39)\nY nada más.\nMaza"
-    )
-    assert listed(text, ["maza", "Roble"], "") == text
+    text = "Roble\nUsted ve:\nRoble\nMaza (39)\nY nada más:\nfin\nMaza"
+    assert parts(text, ["maza", "Roble"]) == [
+        ("text", "Roble"), ("list", "Usted ve:"), ("item", "Roble"),
+        ("item", "Maza (39)"), ("text", "Y nada más:"), ("text", "fin"),
+        ("text", "Maza"),
+    ]
 
 
 def test_the_map_grows_and_follows_the_player(game):
