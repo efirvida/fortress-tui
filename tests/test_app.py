@@ -35,6 +35,7 @@ def run(steps, skin=None, size=ROOMY, **options):
         said = []
         app.speaker.play = said.extend
         app.said = said
+        app.NOTIFICATION_TIMEOUT = 3600  # however slow the machine is
         async with app.run_test(size=size) as pilot:
             await pilot.pause()
             await steps(app, pilot)
@@ -106,12 +107,17 @@ def test_the_panels_wait_for_the_story_to_tell():
             ]
 
         assert text(app, "#panel-place") == "Celda"
-        assert shown() == ["panel-place", "panel-carried"]
+        assert shown() == ["panel-place", "panel-things", "panel-carried"]
+        assert text(app, "#panel-things") == "nada visto aún"
         await order(app, pilot, "mirar")
         assert text(app, "#panel-things") == "Llave oxidada"
         assert text(app, "#panel-exits") == "norte → ?"
         await order(app, pilot, "tomar llave", "norte")
-        assert shown() == ["panel-place", "panel-carried", "panel-map"]
+        assert shown() == [
+            "panel-place", "panel-things", "panel-carried", "panel-map",
+        ]
+        assert text(app, "#panel-place") == "Pasillo"
+        assert text(app, "#panel-things") == "nada visto aún"
         await order(app, pilot, "mirar")
         assert text(app, "#panel-things") == "Puerta con candado"
         assert text(app, "#panel-exits") == "sur → Celda\neste → ?\noeste → ?"
@@ -119,9 +125,32 @@ def test_the_panels_wait_for_the_story_to_tell():
         assert text(app, "#panel-exits") == "norte → Pasillo"  # it is not forgotten
         await pilot.press("ctrl+n")
         await pilot.pause()
-        assert shown() == ["panel-place", "panel-carried"]
+        assert shown() == ["panel-place", "panel-things", "panel-carried"]
 
     run(steps)
+
+
+def test_the_panels_do_not_wait_to_leave_the_last_place(monkeypatch):
+    """The story is still being typed, and they are already elsewhere."""
+    monkeypatch.setattr("fortress_tui.app.TYPED_AT_ONCE", 0)
+
+    async def steps(app, pilot):
+        app._type_all()
+        await order(app, pilot, "mirar")
+        app._type_all()
+        assert text(app, "#panel-things") == "Llave oxidada"
+        app.query_one("#command").value = "mirar"
+        await pilot.press("enter")  # in the same place nothing changes
+        assert app._untyped
+        assert text(app, "#panel-things") == "Llave oxidada"
+        app.query_one("#command").value = "norte"
+        await pilot.press("enter")
+        assert app._untyped
+        assert text(app, "#panel-place") == "Pasillo"
+        assert text(app, "#panel-things") == "nada visto aún"
+        assert not app.query_one("#panel-exits").display
+
+    run(steps, Skin(typed=True))
 
 
 def test_a_skin_chooses_what_is_shown_and_where():
@@ -397,7 +426,8 @@ def test_the_title_goes_on_with_the_mouse():
         await pilot.pause()
         assert not isinstance(app.screen, Title)
 
-    run(steps, TITLES, titles=True)
+    pages = [{"text": text, "seconds": 60} for text in ("One", "Two")]
+    run(steps, Skin(titles={"episode-01": pages}), titles=True)
 
 
 def test_each_page_is_turned_once():
@@ -541,9 +571,9 @@ def test_the_panels_do_not_get_ahead_of_what_is_typed(monkeypatch):
 
     async def steps(app, pilot):
         await order(app, pilot, "mirar")
-        assert text(app, "#panel-things") == ""
+        assert text(app, "#panel-things") == "nada visto aún"
         while app._untyped:
-            assert text(app, "#panel-things") == ""
+            assert text(app, "#panel-things") == "nada visto aún"
             app._type()
         assert text(app, "#panel-things") == "Llave oxidada"
 

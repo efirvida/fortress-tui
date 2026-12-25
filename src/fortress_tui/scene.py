@@ -70,7 +70,7 @@ class Told:
             return
         self._names[game.episode_id, here, ""] = None
         said = _plain("\n".join(texts))
-        for name in (scene.place, *scene.things, *(way.name for way in scene.exits)):
+        for name in (*scene.things, *(way.name for way in scene.exits)):
             if re.search(rf"(?<!\w){re.escape(_plain(name))}(?!\w)", said):
                 self._names[game.episode_id, here, name] = None
 
@@ -135,7 +135,8 @@ def look(
 ) -> Scene:
     """Return the scene as the protagonist knows it; the map fits in *size*.
 
-    With *told*, only the names in it.
+    With *told*, only the things and ways named in it.  Where one is needs no
+    telling: whoever crosses a door sees where it leads.
     """
     state = game.session.state
     graph = game.session.episode_manager.graph
@@ -147,9 +148,9 @@ def look(
     here = place.entity_id if place is not None else None
     exits: dict[str, str | None] = {}
 
-    def known(name: str, at: str | None = here) -> bool:
+    def known(name: str) -> bool:
         return told is None or (
-            at is not None and told.knows(game.episode_id, at, name)
+            here is not None and told.knows(game.episode_id, here, name)
         )
 
     if here is not None and not state.is_dark(here):
@@ -158,8 +159,7 @@ def look(
             if not known(name):
                 continue
             if edge.to_anchor in state.visited and edge.to_anchor != here:
-                leads_to = state.get_entity(edge.to_anchor).name
-                exits[name] = leads_to if known(leads_to, edge.to_anchor) else None
+                exits[name] = state.get_entity(edge.to_anchor).name
             elif skin.exits == "all":
                 exits.setdefault(name, None)
     seen = {t.entity_id for t in view.around}
@@ -168,7 +168,7 @@ def look(
         picture=None if here is None or state.is_dark(here) else next(
             (d.file for d in drawings if d.seen is None or d.seen in seen), None
         ),
-        place=None if place is None else place.name if known(place.name) else "",
+        place=None if place is None else place.name,
         things=tuple(
             t.name for t in view.around
             if t.entity_id not in hidden and known(t.name)

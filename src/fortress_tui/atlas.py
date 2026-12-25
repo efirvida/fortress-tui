@@ -51,12 +51,8 @@ def draw(game: Game, skin: Skin, told: Told) -> Atlas:
     first: dict[str, str] = {}
     for place in places:
         name = state.get_entity(place).name
-        if told.knows(episode, place, name):
-            names[place] = name
-            boxes[place] = first.setdefault(name, place)
-        else:
-            names[place] = UNKNOWN
-            boxes[place] = place
+        names[place] = name
+        boxes[place] = first.setdefault(name, place)
 
     ways: dict[str, dict[str, None]] = {box: {} for box in boxes.values()}
     links: dict[tuple[str, str], Spot | None] = {}
