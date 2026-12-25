@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from textual import events
 from textual.containers import ScrollableContainer, VerticalScroll
 from textual.widgets import Static
@@ -13,6 +14,7 @@ from textual.widgets import Static
 from fortress_tui import app as module
 from fortress_tui.app import FortressApp, Help, Map, Reader, Title, main, saves_of
 from fortress_tui.game import Game, Line, Turn
+from fortress_tui.pictures import Picture
 from fortress_tui.skin import Skin, load_skin
 from tests.conftest import DEMO, WALK
 
@@ -722,14 +724,16 @@ def test_the_command_line(monkeypatch, tmp_path, capsys):
     seen = []
     monkeypatch.setattr(FortressApp, "run", lambda self: seen.append(self))
     monkeypatch.setattr(module, "find_player", lambda: ["play"])
+    monkeypatch.setattr(module, "way_to_draw", lambda: "tgp")
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     main([str(DEMO)])
-    main([str(DEMO), "--mute", "--no-titles", "--seed", "3",
+    main([str(DEMO), "--mute", "--no-titles", "--seed", "3", "--pictures", "none",
           "--saves", str(tmp_path / "x.db")])
     assert [a.speaker.can_play for a in seen] == [True, False]
     assert [a._titles for a in seen] == [True, False]
     assert seen[0].skin == load_skin("demo_5rooms")
     assert seen[1].game.session.state.chance == "3"
+    assert [a._way for a in seen] == ["tgp", "none"]
     assert saves_of("demo-5rooms") == tmp_path / ".local/share/fortress-tui/demo-5rooms.db"
     assert saves_of("demo-5rooms").parent.is_dir()
     with pytest.raises(SystemExit, match=r"^fortress-tui: world\.yaml not found at "):
@@ -774,3 +778,98 @@ def test_the_keys_that_save_and_load(tmp_path):
         assert isinstance(app.screen, Map)
 
     run(steps, start=start, notes=tmp_path / "notes.json")
+
+
+@pytest.fixture
+def illustrated(tmp_path):
+    """The cell has a picture with its key and another without it."""
+    for name in ("with", "without"):
+        Image.new("RGB", (40, 20)).save(tmp_path / f"{name}.png")
+    return Skin(pictures={"episode-01": {"celda": [
+        {"file": tmp_path / "with.png", "seen": "llave"},
+        {"file": tmp_path / "without.png"},
+    ]}})
+
+
+def shown(app):
+    picture = app.query_one(Picture)
+    return picture.path.stem if picture.display else None
+
+
+def notices(app):
+    return [notice.message for notice in app._notifications]
+
+
+def test_the_picture_follows_what_there_is(illustrated):
+    async def steps(app, pilot):
+        await order(app, pilot, "mirar")
+        assert shown(app) == "with"
+        assert app.query_one(Picture).region.size == (52, 13)
+        assert app.query_one("#story").region.y == 15
+        assert notices(app) == [app.words["pictures_blocks"]]
+        await order(app, pilot, "tomar llave")
+        assert shown(app) == "without"
+        await order(app, pilot, "norte")
+        assert shown(app) is None  # nobody drew it
+        await order(app, pilot, "sur")
+        assert shown(app) == "without"
+        assert len(notices(app)) == 1  # said once
+        await pilot.press("f7")
+        await pilot.pause()
+        assert shown(app) is None
+        await pilot.press("f7")
+        await pilot.pause()
+        assert shown(app) == "without"
+
+    run(steps, illustrated)
+
+
+def test_the_picture_does_not_get_ahead_of_the_texts(illustrated, said):
+    async def steps(app, pilot):
+        app._told = module.Told()  # as if nothing had been said on entering
+        app._look()
+        assert shown(app) is None
+        await order(app, pilot, "mirar")
+        assert shown(app) == "with"
+
+    run(steps, illustrated)
+
+
+def test_pictures_stop_and_go_away_with_a_key(illustrated):
+    async def steps(app, pilot):
+        await order(app, pilot, "mirar")
+        picture = app.query_one(Picture)
+        for state in ((False, "with"), (False, None), (True, "with")):
+            await pilot.press("f8")
+            await pilot.pause()
+            assert (picture.moving, shown(app)) == state
+        assert notices(app) == [
+            "Imágenes quietas", "Sin imágenes", "Imágenes con movimiento",
+        ]
+
+    run(steps, illustrated, pictures="sixel")
+
+
+def test_a_picture_makes_room_for_the_panels(tmp_path):
+    Image.new("RGB", (400, 20)).save(tmp_path / "wide.png")
+    skin = Skin(pictures={"episode-01": {"celda": [{"file": tmp_path / "wide.png"}]}})
+
+    async def steps(app, pilot):
+        await order(app, pilot, "mirar")
+        assert app.query_one(Picture).region.width == 120 - 3 - 32
+        await pilot.press("f2")
+        await pilot.pause()
+        assert app.query_one(Picture).region.width == 117
+
+    run(steps, skin)
+
+
+def test_a_terminal_without_colours_says_so_instead(illustrated):
+    async def steps(app, pilot):
+        await order(app, pilot, "mirar")
+        assert shown(app) is None
+        await pilot.press("f8")
+        await pilot.pause()
+        assert notices(app) == ["Esta terminal tiene muy pocos colores para mostrar imágenes."] * 2
+
+    run(steps, illustrated, pictures="none")

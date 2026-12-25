@@ -42,7 +42,9 @@ def test_an_empty_skin_is_the_plain_one(tmp_path):
     ("sounds: {a: [{glide: [1, 9, -1]}]}", "the step of a glide must lead to its end"),
     ("sounds: {a: [{glide: [1, 9, 0]}]}", "the step of a glide must lead to its end"),
     ("sounds: {a: [{wave: [1, 0, 1]}]}", "the length of a wave cannot be 0"),
-    ("- a list", "argument after ** must be a mapping"),
+    ("- a list", "Input should be a valid dictionary"),
+    ("pictures: {e: {p: none.png}}", "there is no picture '"),
+    ("pictures: {e: 3}", "has no attribute 'items'"),
     ("a: [", "while parsing"),
 ])
 def test_a_wrong_skin_says_why(tmp_path, text, why):
@@ -76,3 +78,31 @@ def test_labels_follow_the_world_then_the_skin():
     assert labels("ES-cu")["exits"] == "Salidas"
     assert labels("fr")["exits"] == "Exits"
     assert labels("es", {"exits": "Puertas"})["exits"] == "Puertas"
+
+
+def test_pictures_are_in_the_folder_of_the_skin(tmp_path):
+    (tmp_path / "a.png").touch()
+    file = tmp_path / "s.yaml"
+    file.write_text(
+        "pictures: {e: {p: a.png, q: [{file: a.png, seen: cat}, {file: a.png}]}}\n"
+        "original: {bar: false}",
+        encoding="utf-8",
+    )
+    skin = load_skin("x", file)
+    places = skin.pictures["e"]
+    assert [(d.file, d.seen) for d in places["p"]] == [(tmp_path / "a.png", None)]
+    assert [(d.file, d.seen) for d in places["q"]] == [
+        (tmp_path / "a.png", "cat"), (tmp_path / "a.png", None),
+    ]
+    assert skin.as_original().pictures == {}
+
+
+def test_a_world_brings_its_own_skin(tmp_path):
+    own = tmp_path / "tui" / "skin.yaml"
+    assert load_skin("demo_5rooms", None, tmp_path) == load_skin("demo_5rooms")
+    own.parent.mkdir()
+    own.write_text("prompt: '$'", encoding="utf-8")
+    assert load_skin("demo_5rooms", None, tmp_path) == Skin(prompt="$")
+    other = tmp_path / "other.yaml"
+    other.write_text("prompt: '%'", encoding="utf-8")
+    assert load_skin("demo_5rooms", other, tmp_path) == Skin(prompt="%")

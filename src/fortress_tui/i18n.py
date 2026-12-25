@@ -34,6 +34,16 @@ CATALOG: dict[str, dict[str, str]] = {
         "key_sound": "Sound",
         "key_debug": "Debug",
         "key_new": "New",
+        "key_pictures": "Pictures",
+        "pictures_moving": "Moving pictures",
+        "pictures_still": "Still pictures",
+        "pictures_off": "No pictures",
+        "pictures_blocks": (
+            "This terminal cannot show images, so they are drawn with blocks of"
+            " colour. They are sharp in Kitty, Ghostty, Konsole, WezTerm or"
+            " Windows Terminal 1.22 and later. F8 takes them away."
+        ),
+        "pictures_none": "This terminal has too few colours to show pictures.",
         "key_save": "Save",
         "key_load": "Load",
         "key_mode": "Original",
@@ -69,6 +79,16 @@ CATALOG: dict[str, dict[str, str]] = {
         "key_sound": "Sonido",
         "key_debug": "Depurar",
         "key_new": "Nueva",
+        "key_pictures": "Imágenes",
+        "pictures_moving": "Imágenes con movimiento",
+        "pictures_still": "Imágenes quietas",
+        "pictures_off": "Sin imágenes",
+        "pictures_blocks": (
+            "Esta terminal no puede mostrar imágenes, así que se dibujan con"
+            " bloques de color. Se ven nítidas en Kitty, Ghostty, Konsole,"
+            " WezTerm o Windows Terminal 1.22 y posteriores. F8 las quita."
+        ),
+        "pictures_none": "Esta terminal tiene muy pocos colores para mostrar imágenes.",
         "key_save": "Guardar",
         "key_load": "Cargar",
         "key_mode": "Original",

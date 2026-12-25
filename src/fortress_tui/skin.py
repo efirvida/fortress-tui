@@ -12,7 +12,15 @@ from typing import Any, Literal
 
 import yaml
 from fortress_engine.events.event_types import EVENT_CATEGORIES
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from rich.errors import StyleSyntaxError
 from rich.style import Style
 from textual.color import Color, ColorParseError
@@ -145,8 +153,31 @@ class Page(_Strict):
     seconds: float = Field(default=2, gt=0)
 
 
+class Drawing(_Strict):
+    """A picture of a place, from the folder of the skin.
+
+    With ``seen``, it stands only while the thing with that id is there.
+    """
+
+    file: Path
+    seen: str | None = None
+
+    @field_validator("file")
+    @classmethod
+    def _exists(cls, file: Path, info: ValidationInfo) -> Path:
+        if info.context is None:
+            return file
+        file = Path(info.context["folder"]) / file
+        if not file.is_file():
+            raise ValueError(f"there is no picture '{file}'")
+        return file
+
+
 #: What the original mode takes away from every game.
-PLAIN: dict[str, Any] = {"panels": [], "item": "", "spaced": False, "typed": False, "extras": False}
+PLAIN: dict[str, Any] = {
+    "panels": [], "item": "", "spaced": False, "typed": False, "extras": False,
+    "pictures": {},
+}
 
 
 class Skin(_Strict):
@@ -166,6 +197,8 @@ class Skin(_Strict):
     compass: dict[str, tuple[int, int]] = {}
     #: Pages before each episode, by its id.
     titles: dict[str, list[Page]] = {}
+    #: By episode and place, its picture, or several to take the first that suits.
+    pictures: dict[str, dict[str, list[Drawing]]] = {}
     #: Whether what an episode tells when it starts has a screen of its own;
     #: then the story begins with its last paragraph.
     introduction: bool = False
@@ -193,6 +226,18 @@ class Skin(_Strict):
     original: dict[str, Any] = {}
     sounds: dict[str, list[Step]] = {}
     cues: list[Cue] = []
+
+    @field_validator("pictures", mode="before")
+    @classmethod
+    def _one_picture(cls, pictures: Any) -> Any:
+        """Accept a bare file where there is only one."""
+        return {
+            episode: {
+                place: [{"file": files}] if isinstance(files, str) else files
+                for place, files in places.items()
+            }
+            for episode, places in pictures.items()
+        }
 
     @model_validator(mode="after")
     def _everything_exists(self) -> Skin:
@@ -247,15 +292,32 @@ class Skin(_Strict):
         return self.compass.get(name, COMPASS.get(name))
 
 
-def load_skin(world_id: str, path: str | Path | None = None) -> Skin:
-    """Return the skin at *path*, the one bundled for *world_id* or a plain one."""
-    source: Any = (
-        Path(path) if path is not None
-        else files("fortress_tui") / "skins" / f"{world_id}.yaml"
-    )
+#: Where a world keeps its own skin, within its folder.
+OWN_SKIN = Path("tui", "skin.yaml")
+
+
+def load_skin(
+    world_id: str, path: str | Path | None = None, world: str | Path | None = None
+) -> Skin:
+    """Return the skin at *path*, or else that of the world.
+
+    A world has its own in its folder, *world*, or one bundled here for its id;
+    without any, it gets a plain one.
+    """
+    source: Any
+    if path is not None:
+        source = Path(path)
+    elif world is not None and (Path(world) / OWN_SKIN).is_file():
+        source = Path(world) / OWN_SKIN
+    else:
+        source = files("fortress_tui") / "skins" / f"{world_id}.yaml"
     if path is None and not source.is_file():
         return Skin()
     try:
-        return Skin(**(yaml.safe_load(source.read_text(encoding="utf-8")) or {}))
-    except (OSError, TypeError, ValidationError, yaml.YAMLError) as exc:
+        written = yaml.safe_load(source.read_text(encoding="utf-8"))
+        return Skin.model_validate(
+            {} if written is None else written,
+            context={"folder": Path(str(source)).parent},
+        )
+    except (AttributeError, OSError, TypeError, ValidationError, yaml.YAMLError) as exc:
         raise SkinError(f"{source}: {exc}") from exc

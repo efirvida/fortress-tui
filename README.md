@@ -29,6 +29,7 @@ fortress-tui ../fortaleza/worlds/zork
 | `--saves FILE` | Where games are saved (default: `~/.local/share/fortress-tui/`) |
 | `--seed N` | Repeat the luck of a game |
 | `--original` | Start in the original mode |
+| `--pictures WAY` | How to draw the places: `sixel`, `tgp`, `blocks` or `none` (default: as well as the terminal can) |
 | `--mute`, `--no-titles` | No sounds; no pages before the episodes |
 
 | Key | |
@@ -38,6 +39,7 @@ fortress-tui ../fortaleza/worlds/zork
 | `F1` | Help: the words this world understands, and the keys |
 | `F7` | From the enriched mode to the original one, and back |
 | `F2` `F6` | Panels; the map of where you have been |
+| `F8` | Pictures: moving, still, none |
 | `F3` `F4` `F5` | What the engine says, theme, sound |
 | `Ctrl+S` `Ctrl+L` | Save the game; load it, also after dying |
 | `Ctrl+N` `Ctrl+Q` | New game, quit |
@@ -46,7 +48,7 @@ What can be typed (saving, undoing, asking for a hint…) is up to each world an
 
 ## Skins
 
-A skin is a YAML file with everything that belongs to one game. The bundled ones are in [`src/fortress_tui/skins/`](src/fortress_tui/skins), named after the `world_id` of their world and found by it; [`demo_5rooms.yaml`](src/fortress_tui/skins/demo_5rooms.yaml) is a small one to copy. **Everything is optional**, and a mistake is reported with its reason before the game starts.
+A skin is a YAML file with everything that belongs to one game. **A game brings its own** in `tui/skin.yaml`, inside the folder of its world, with its pictures beside it. The bundled ones are in [`src/fortress_tui/skins/`](src/fortress_tui/skins), named after the `world_id` of their world and found by it; [`demo_5rooms.yaml`](src/fortress_tui/skins/demo_5rooms.yaml) is a small one to copy. **Everything is optional**, and a mistake is reported with its reason before the game starts.
 
 ```yaml
 colors: {primary: "#aa0000", accent: "#ffff55", background: "#0a0a0a", panel: "#1a0a0a", foreground: "#c8c8c8", dark: true}
@@ -62,6 +64,12 @@ exits: visited              # only the ways already walked; `all` shows every on
 hidden: [some_thing_id]     # never named in the panels
 counters: {Score: score}    # flags of the world, in the top bar
 compass: {fore: [0, -1]}    # where other passage names point to, for the map
+pictures:                   # by episode and place; files in the folder of the skin
+  episode-01:
+    cellar: pictures/cellar.webp
+    den:                    # the first that suits: one with the wolf, one without
+      - {file: pictures/den.webp, seen: wolf}
+      - {file: pictures/den_empty.webp}
 introduction: true          # the opening text typed page by page, before playing
 typed: true                 # the story letter by letter; Enter shows the rest at once
 titles:                     # pages before each episode
@@ -81,6 +89,8 @@ original:
   columns: 80
   prompt: "►"
 ```
+
+**Pictures** are WebP, PNG or GIF, moving if they have several frames, and appear once the text has said where one is. The terminal is asked what it can do. Kitty, Ghostty, Konsole, WezTerm and Windows Terminal 1.22 or later show them sharp; any other with 256 colours, drawn with blocks and with a notice; with fewer colours there is only the notice.
 
 If the world declares `credits`, they are the first thing shown, in both modes: whose the game is, and how a port differs from it.
 

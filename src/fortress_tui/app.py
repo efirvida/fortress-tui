@@ -35,6 +35,7 @@ from fortress_tui.atlas import Atlas, draw
 from fortress_tui.game import Game, GameError, Line, Turn
 from fortress_tui.i18n import labels
 from fortress_tui.notes import keep, notes_of, recall
+from fortress_tui.pictures import WAYS, Picture, Way, way_to_draw
 from fortress_tui.reading import pages, same_place, torn
 from fortress_tui.scene import Scene, Told, look, parts, same
 from fortress_tui.skin import Page, Skin, SkinError, load_skin
@@ -53,6 +54,8 @@ EDGES = {
 }
 #: Narrower than this, the panels would not leave 78 columns to the text.
 ROOMY = 112
+#: Columns of the panels, as in the style sheet.
+SIDE = 32
 #: Columns of a page to read, seconds between strokes, and letters in each.
 PAPER = 80
 TYPING_PACE = 1 / 30
@@ -369,6 +372,7 @@ class FortressApp(App[None]):
         game: Game | None = None,
         notes: Path | None = None,
         original: bool = False,
+        pictures: Way = "blocks",
     ) -> None:
         self._start = start
         self.game = game or start()
@@ -381,6 +385,9 @@ class FortressApp(App[None]):
         self.scene: Scene | None = None
         self._told = Told()
         self._notes = notes
+        self._way = pictures
+        self._way_told = pictures in ("sixel", "tgp")  # nothing to warn about
+        self._pictured = True
         self._titles = titles
         self._credits = self.game.credits  # told once
         self._history = History()
@@ -400,6 +407,7 @@ class FortressApp(App[None]):
             ("f5", "sound", "key_sound"),
             ("f6", "map", "map"),
             ("f7", "mode", "key_mode"),
+            ("f8", "pictures", "key_pictures"),
             ("ctrl+n", "new_game", "key_new"),
         ):
             self._bindings.key_to_bindings.pop(key, None)  # Textual has its own
@@ -414,7 +422,12 @@ class FortressApp(App[None]):
             *(Static(id=f"panel-{name}", classes="panel") for name in rich.panels),
             id="side",
         )
-        middle = [VerticalScroll(id="story", can_focus=False), side]
+        middle = [
+            Vertical(
+                Picture(self._way), VerticalScroll(id="story", can_focus=False), id="telling"
+            ),
+            side,
+        ]
         yield Static(id="top")
         yield Static(id="bar")
         yield Horizontal(
@@ -459,6 +472,20 @@ class FortressApp(App[None]):
 
     def _make_room(self, width: int) -> None:
         self.query_one("#side").display = bool(self.skin.panels) and width >= ROOMY
+        self._show_picture()
+
+    def _show_picture(self) -> None:
+        """Show the place over the story, in up to a third of the screen."""
+        path = self.scene.picture if self.scene is not None and self._pictured else None
+        if path is not None and not self._way_told:
+            self._way_told = True
+            self.notify(self.words[f"pictures_{self._way}"], timeout=10)
+        side = self.query_one("#side")
+        self.query_one(Picture).show(
+            None if self._way == "none" else path,
+            self.size.width - 3 - (SIDE if side.display else 0),
+            self.size.height // 3,
+        )
 
     @property
     def _own_theme(self) -> str:
@@ -552,6 +579,7 @@ class FortressApp(App[None]):
         self.scene = look(
             self.game, self.skin, told=self._told if self.skin.reveal == "told" else None
         )
+        self._show_picture()
 
     def _show_scene(self) -> None:
         if not self._untyped and self.scene is not None:  # else, once it is typed
@@ -704,6 +732,24 @@ class FortressApp(App[None]):
         """Show or hide the side."""
         side = self.query_one("#side")
         side.display = not side.display and bool(self.skin.panels)
+        self._show_picture()
+
+    def action_pictures(self) -> None:
+        """Go from moving pictures to still ones, to none, and back."""
+        if self._way == "none":
+            self.notify(self.words["pictures_none"])
+            return
+        picture = self.query_one(Picture)
+        if self._pictured and picture.moving:
+            picture.moving = False
+        else:
+            self._pictured = not self._pictured
+            picture.moving = self._pictured
+        self._show_picture()
+        self.notify(self.words[
+            "pictures_off" if not self._pictured
+            else "pictures_moving" if picture.moving else "pictures_still"
+        ])
 
     def action_map(self) -> None:
         """Show the places known so far."""
@@ -797,7 +843,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
         prog="fortress-tui", description="Play a world of fortress-engine."
     )
     parser.add_argument("world", help="folder of the world")
-    parser.add_argument("--skin", help="YAML file with the look of the game")
+    parser.add_argument("--skin", help="YAML file with the look of the game (default: tui/skin.yaml in its folder)")
     parser.add_argument("--saves", type=Path, help="where games are saved")
     parser.add_argument("--seed", type=int, help="repeat the luck of a game")
     parser.add_argument("--mute", action="store_true", help="play no sounds")
@@ -806,6 +852,10 @@ def main(arguments: Sequence[str] | None = None) -> None:
     )
     parser.add_argument(
         "--original", action="store_true", help="show the game as when published"
+    )
+    parser.add_argument(
+        "--pictures", choices=("auto", *WAYS), default="auto",
+        help="how to draw the places (default: as well as the terminal can)",
     )
     args = parser.parse_args(arguments)
 
@@ -817,7 +867,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     print(f"{args.world}…", file=sys.stderr)  # a large world takes seconds
     try:
         game = start()
-        skin = load_skin(game.world_id, args.skin)
+        skin = load_skin(game.world_id, args.skin, args.world)
     except (GameError, SkinError) as exc:
         raise SystemExit(f"fortress-tui: {exc}") from exc
     FortressApp(
@@ -828,4 +878,5 @@ def main(arguments: Sequence[str] | None = None) -> None:
         game=game,
         notes=notes_of(saves),
         original=args.original,
+        pictures=way_to_draw() if args.pictures == "auto" else args.pictures,
     ).run()
