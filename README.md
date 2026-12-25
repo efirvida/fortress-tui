@@ -35,7 +35,7 @@ fortress-tui ../fortaleza/worlds/zork
 |---|---|
 | `↑` `↓`, `Tab` | Earlier commands; finish the word being typed |
 | `PgUp` `PgDn` | Read back |
-| `F1` | The words this world understands |
+| `F1` | Help: the words this world understands, and the keys |
 | `F7` | From the enriched mode to the original one, and back |
 | `F2` `F6` | Panels; the map of where you have been |
 | `F3` `F4` `F5` | What the engine says, theme, sound |
@@ -81,6 +81,8 @@ original:
   columns: 80
   prompt: "►"
 ```
+
+If the world declares `credits`, they are the first thing shown, in both modes: whose the game is, and how a port differs from it.
 
 The interface speaks the `language` of the world (English and Spanish so far; another falls back to English).
 

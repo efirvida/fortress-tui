@@ -21,6 +21,12 @@ Screen.plain { background: black; align-horizontal: center; }
 .plain #command { border: none; height: 1; padding: 0; background: $background; color: $accent; }
 #atlas { width: 100%; height: 1fr; }
 #atlas Static { width: auto; height: auto; }
+Help { align: center middle; background: black 50%; }
+#floating {
+    width: 72; max-width: 100%; height: auto; max-height: 90%; padding: 1 2;
+    background: $panel; border: round $primary; border-title-color: $accent;
+    scrollbar-size-vertical: 1;
+}
 Map { background: $background; }
 Reader { align: center middle; background: $background; }
 #heading, #reading { width: 100%; height: 1; text-align: center; background: $primary; color: $background; }
