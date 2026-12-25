@@ -162,6 +162,11 @@ class Skin(_Strict):
     introduction: bool = False
     #: Whether the story is typed letter by letter instead of shown at once.
     typed: bool = False
+    #: What the panels name: only what the texts have told in that place, or
+    #: everything there is.
+    reveal: Literal["told", "all"] = "told"
+    #: Goes before each name in a list of the story, such as some spaces.
+    item: str = ""
     sounds: dict[str, list[Step]] = {}
     cues: list[Cue] = []
 

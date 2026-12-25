@@ -14,4 +14,6 @@ styles:
 # hints at.
 panels: [place, carried, exits, map]
 exits: visited
+# The status line always told the place, and the list above gives nothing away.
+reveal: all
 counters: {Score: score, Moves: moves}

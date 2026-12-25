@@ -81,6 +81,32 @@ def test_the_panels():
         assert text(app, "#panel-map") == "■\n│\n□"
         assert str(app.query_one("#panel-exits").border_title) == "Salidas"
 
+    run(steps, Skin(reveal="all"))
+
+
+def test_the_panels_wait_for_the_story_to_tell():
+    async def steps(app, pilot):
+        def shown():
+            return [
+                panel.id for panel in app.query(".panel") if panel.display
+            ]
+
+        assert text(app, "#panel-place") == "Celda"
+        assert shown() == ["panel-place", "panel-carried"]
+        await order(app, pilot, "mirar")
+        assert text(app, "#panel-things") == "Llave oxidada"
+        assert text(app, "#panel-exits") == "norte → ?"
+        await order(app, pilot, "tomar llave", "norte")
+        assert shown() == ["panel-place", "panel-carried", "panel-map"]
+        await order(app, pilot, "mirar")
+        assert text(app, "#panel-things") == "Puerta con candado"
+        assert text(app, "#panel-exits") == "sur → Celda\neste → ?\noeste → ?"
+        await order(app, pilot, "sur")
+        assert text(app, "#panel-exits") == "norte → Pasillo"  # it is not forgotten
+        await pilot.press("ctrl+n")
+        await pilot.pause()
+        assert shown() == ["panel-place", "panel-carried"]
+
     run(steps)
 
 
@@ -176,6 +202,7 @@ def test_the_keys_while_typing():
         assert command.placeholder == "¿Qué hace?"
         await pilot.press("enter")
         assert app.game.session.state.turn_number == 0
+        await order(app, pilot, "mirar")  # Tab knows only the names told
         await pilot.press("t", "o")
         await pilot.pause()
         await pilot.press("tab")
@@ -424,6 +451,34 @@ def test_the_story_is_typed(monkeypatch):
             assert len(app._untyped) == (0 if key != "ctrl+n" else 2)
 
     run(steps, TYPED)
+
+
+def test_the_panels_do_not_get_ahead_of_what_is_typed(monkeypatch):
+    monkeypatch.setattr(module, "TYPING_PACE", 3600)
+
+    async def steps(app, pilot):
+        await order(app, pilot, "mirar")
+        assert text(app, "#panel-things") == ""
+        while app._untyped:
+            assert text(app, "#panel-things") == ""
+            app._type()
+        assert text(app, "#panel-things") == "Llave oxidada"
+
+    run(steps, TYPED)
+
+
+def test_the_lists_of_the_story_are_marked(monkeypatch):
+    said = "Ves:\nLlave oxidada\nNorte\nNada más."
+    play = Game.play
+    monkeypatch.setattr(Game, "play", lambda game, command: (
+        play(game, command) and Turn((Line("action_output", said),))
+    ))
+
+    async def steps(app, pilot):
+        await order(app, pilot, "mirar")
+        assert story(app)[-1] == "Ves:\n  - Llave oxidada\n  - Norte\nNada más."
+
+    run(steps, Skin(item="  - "))
 
 
 def test_the_end_is_typed_in_its_order(monkeypatch):

@@ -13,6 +13,9 @@ styles:
   game_over: "bold red"
 labels:
   carried: Pertenencias
+# Al entrar no se decía ni dónde se estaba: los paneles esperan a que se mire.
+reveal: told
+item: "    "
 # La carta tenía su propia pantalla; la partida empezaba con el saludo.
 # Allí se movía con las flechas; aquí se escribe como el teletipo de la partida.
 introduction: true

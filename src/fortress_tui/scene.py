@@ -1,11 +1,14 @@
 """What the panels show: a projection of the state, computed after each turn.
 
-Pure: nothing is remembered between turns, so undoing or loading a game needs
-no special care.
+Nothing of the game is remembered between turns, so undoing or loading needs no
+special care.  The only memory is :class:`Told`: what the player has read.
 """
 
 from __future__ import annotations
 
+import re
+import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from fortress_engine.engine.graph import DualGraphEngine
@@ -32,6 +35,7 @@ class Exit:
 class Scene:
     """Everything there is to show around the text."""
 
+    #: ``None`` out of every place, and empty if the texts have not told it.
     place: str | None
     things: tuple[str, ...]
     carried: tuple[str, ...]
@@ -41,8 +45,62 @@ class Scene:
     map: tuple[str, ...]
 
 
-def look(game: Game, skin: Skin, size: tuple[int, int] = (28, 11)) -> Scene:
-    """Return the scene as the protagonist knows it; the map fits in *size*."""
+def _plain(text: str) -> str:
+    """Return *text* without capitals, accents or runs of spaces."""
+    bare = unicodedata.normalize("NFD", text.casefold())
+    return " ".join("".join(c for c in bare if not unicodedata.combining(c)).split())
+
+
+class Told:
+    """The names the player has read, or typed, and in which place."""
+
+    def __init__(self) -> None:
+        self._names: set[tuple[str, str]] = set()
+
+    def hear(self, game: Game, texts: Iterable[str]) -> None:
+        """Learn which names of what is here are in *texts*."""
+        scene = look(game, Skin())
+        here = _here(game)
+        if here is None or scene.place is None:
+            return
+        said = _plain("\n".join(texts))
+        for name in (scene.place, *scene.things, *(way.name for way in scene.exits)):
+            if re.search(rf"(?<!\w){re.escape(_plain(name))}(?!\w)", said):
+                self._names.add((here, name))
+
+    def knows(self, place: str, name: str) -> bool:
+        """Tell whether *name* has been told in *place*."""
+        return (place, name) in self._names
+
+
+def _here(game: Game) -> str | None:
+    state = game.session.state
+    return state.get_entity(state.active_protagonist_id).spatial_anchor
+
+
+def listed(text: str, names: Iterable[str], mark: str) -> str:
+    """Put *mark* before the lines of a list: after a colon, each a name."""
+    known = {_plain(name) for name in names}
+    lines = text.split("\n")
+    in_list = False
+    for number, line in enumerate(lines):
+        if in_list and _plain(line.partition("(")[0]) in known:
+            lines[number] = mark + line
+        else:
+            in_list = line.rstrip().endswith(":")
+    return "\n".join(lines)
+
+
+def look(
+    game: Game,
+    skin: Skin,
+    size: tuple[int, int] = (28, 11),
+    told: Told | None = None,
+) -> Scene:
+    """Return the scene as the protagonist knows it; the map fits in *size*.
+
+    With *told*, only the names in it.
+    """
     state = game.session.state
     graph = game.session.episode_manager.graph
     assert graph is not None  # an episode is always in play
@@ -52,18 +110,25 @@ def look(game: Game, skin: Skin, size: tuple[int, int] = (28, 11)) -> Scene:
     # In the dark nobody sees the passages, but they still know their own map.
     here = place.entity_id if place is not None else None
     exits: dict[str, str | None] = {}
+
+    def known(name: str, at: str | None = here) -> bool:
+        return told is None or (at is not None and told.knows(at, name))
+
     if here is not None and not state.is_dark(here):
         for edge in graph.get_visible_edges(here, state):
             name = edge.passage_name.replace("_", " ")
-            known = edge.to_anchor in state.visited and edge.to_anchor != here
-            if known:
-                exits[name] = state.get_entity(edge.to_anchor).name
+            if not known(name):
+                continue
+            if edge.to_anchor in state.visited and edge.to_anchor != here:
+                leads_to = state.get_entity(edge.to_anchor).name
+                exits[name] = leads_to if known(leads_to, edge.to_anchor) else None
             elif skin.exits == "all":
                 exits.setdefault(name, None)
     return Scene(
-        place=place.name if place is not None else None,
+        place=None if place is None else place.name if known(place.name) else "",
         things=tuple(
-            t.name for t in view.around if t.entity_id not in hidden
+            t.name for t in view.around
+            if t.entity_id not in hidden and known(t.name)
         ),
         carried=tuple(
             t.name for t in view.carried

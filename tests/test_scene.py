@@ -3,7 +3,7 @@
 import pytest
 from fortress_engine.engine.graph import MacroEdge
 
-from fortress_tui.scene import Exit, Scene, draw_map, look
+from fortress_tui.scene import Exit, Scene, Told, draw_map, listed, look
 from fortress_tui.skin import Skin
 
 
@@ -40,6 +40,53 @@ def test_what_cannot_be_carried_is_not_a_belonging(game):
     play(game, "tomar llave")
     game.session.state.get_entity("llave").components["portable"] = False
     assert look(game, Skin()).carried == ()
+
+
+def test_only_what_was_told_in_a_place_is_named(game):
+    told = Told()
+
+    def named():
+        scene = look(game, Skin(), told=told)
+        return scene.place, scene.things, scene.exits
+
+    assert named() == ("", (), ())
+    told.hear(game, ["Una CELDA.", "Hay una llave oxidadas, y el nortes."])
+    assert named() == ("Celda", (), ())
+    told.hear(game, ["mirar llave  oxídada", "¿Norte?"])
+    assert named() == ("Celda", ("Llave oxidada",), (Exit("norte", None),))
+    play(game, "norte")
+    told.hear(game, ["sur"])
+    assert named() == ("", (), (Exit("sur", "Celda"),))
+    play(game, "sur")
+    assert named()[2] == (Exit("norte", None),)  # been there, but it has no name yet
+
+
+def test_in_the_dark_only_the_place_is_learnt(game):
+    told = Told()
+    state = game.session.state
+    state.get_entity("celda").components["dark"] = True
+    told.hear(game, ["Celda, norte, llave oxidada"])
+    state.get_entity("celda").components["dark"] = False
+    scene = look(game, Skin(), told=told)
+    assert (scene.place, scene.things, scene.exits) == ("Celda", (), ())
+
+
+def test_nowhere_nothing_is_learnt(game):
+    told = Told()
+    hero = game.session.state.get_entity("hero")
+    hero.spatial_anchor = None
+    told.hear(game, ["Celda"])
+    assert look(game, Skin(), told=told).place is None
+    hero.spatial_anchor = "celda"
+    assert look(game, Skin(), told=told).place == ""
+
+
+def test_only_the_names_after_a_colon_are_a_list():
+    text = "Roble\nUsted ve:\nRoble\nMaza (39)\nY nada más.\nMaza"
+    assert listed(text, ["maza", "Roble"], "- ") == (
+        "Roble\nUsted ve:\n- Roble\n- Maza (39)\nY nada más.\nMaza"
+    )
+    assert listed(text, ["maza", "Roble"], "") == text
 
 
 def test_the_map_grows_and_follows_the_player(game):
