@@ -55,7 +55,7 @@ exits: visited              # only the ways already walked; `all` shows every on
 hidden: [some_thing_id]     # never named in the panels
 counters: {Score: score}    # flags of the world, in the top bar
 compass: {fore: [0, -1]}    # where other passage names point to, for the map
-introduction: true          # the opening text on a screen of its own, before playing
+introduction: true          # the opening text typed page by page, before playing
 titles:                     # pages before each episode
   episode-01:
     - {text: "MY GAME", style: "bold red", play: thunder, seconds: 2}
@@ -117,6 +117,7 @@ panels, map  the terminal  cues → notes → speakers
 | `scene.py` | What the panels show, computed from the state after each turn (`perceive`, `get_visible_edges`). Nothing is remembered, so undoing and loading just work |
 | `skin.py` | Reads and checks skins |
 | `sound.py` | Which sounds, their waves, and playing them |
+| `reading.py` | Long texts cut into pages |
 | `words.py`, `i18n.py` | Typing help; the interface's own texts |
 | `app.py`, `app.tcss` | The Textual application: thin widgets over the rest |
 

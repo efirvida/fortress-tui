@@ -14,6 +14,7 @@ styles:
 labels:
   carried: Pertenencias
 # La carta tenía su propia pantalla; la partida empezaba con el saludo.
+# Allí se movía con las flechas; aquí se escribe como el teletipo de la partida.
 introduction: true
 titles:
   episode-01:

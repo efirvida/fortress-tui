@@ -5,6 +5,7 @@ import runpy
 from pathlib import Path
 
 import pytest
+from textual import events
 from textual.containers import VerticalScroll
 from textual.widgets import Static
 
@@ -298,40 +299,81 @@ def test_each_page_is_turned_once():
     run(steps, TITLES, titles=True)
 
 
-LETTER = "\n".join(f"line {n}" for n in range(80))
+LETTER = "\n".join(f"line {n}" for n in range(50))
 
 
-def test_an_introduction_has_its_own_screen(monkeypatch):
+@pytest.fixture
+def letter(monkeypatch):
     monkeypatch.setattr(
-        Game, "opening", Turn((Line("episode_started", f"Act I\n{LETTER}\n\nGood day."),)),
+        Game, "opening", Turn((Line("episode_started", f"{LETTER}\n\nGood day."),)),
         raising=False,
     )
     monkeypatch.setattr(Game, "__setattr__", lambda self, name, value: (
         None if name == "opening" else object.__setattr__(self, name, value)
     ))
+    monkeypatch.setattr(module, "TYPING_PACE", 3600)  # typed by hand
 
+
+def on_paper(app):
+    return str(app.screen.query_one("#text", Static).render())
+
+
+def lines(first, last):
+    return "\n".join(f"line {n}" for n in range(first, last))
+
+
+INTRODUCED = TITLES.model_copy(update={"introduction": True})
+
+
+def test_an_introduction_is_typed_page_by_page(letter):
     async def steps(app, pilot):
+        reader = app.screen_stack[1]
         assert isinstance(app.screen, Title)
+        reader._type()  # waits for the title to go
+        assert reader._typed == 0
         await pilot.press("x")
         await pilot.pause(0.3)
-        assert isinstance(app.screen, Reader)
+        assert app.screen is reader and isinstance(reader, Reader)
         app.action_help()  # nothing of the game answers yet
-        page = app.screen.query_one("#text", VerticalScroll)
-        assert str(page.query_one(Static).render()) == f"Act I\n{LETTER}\n\nGood day."
-        seen = []
-        for key in ("down", "up", "pagedown", "pageup", "end", "home"):
-            await pilot.press(key)
-            await pilot.pause(0.05)
-            seen.append(page.scroll_y)
-        assert seen[0] == 1 and seen[1] == 0 and seen[2] > 10
-        assert (seen[3], seen[4], seen[5]) == (0, page.max_scroll_y, 0)
-        await pilot.press("escape")
+        assert on_paper(app) == ""
+        reader._type()
+        assert on_paper(app) == "line"
+        reader._type()
+        assert on_paper(app) == "line 0\nl"
+        reader.on_resize(events.Resize(app.size, app.size))  # the same size again
+        assert reader._typed == 8
+        await pilot.press("space")
+        assert on_paper(app) == lines(0, 37)
+        reader._type()  # nothing left to type
+        assert on_paper(app) == lines(0, 37)
+        await pilot.click("#text")
+        assert on_paper(app) == ""
+        await pilot.press("x")
+        assert on_paper(app) == f"{lines(37, 50)}\n\nGood day."
+        await pilot.press("x")
         await pilot.pause()
         assert story(app) == ["Good day."]
         await order(app, pilot, "norte")
         assert story(app)[-1] == "Entras en Pasillo."
 
-    run(steps, TITLES.model_copy(update={"introduction": True}), titles=True)
+    run(steps, INTRODUCED, titles=True)
+
+
+def test_an_introduction_can_be_skipped_and_fits_another_size(letter):
+    async def steps(app, pilot):
+        await pilot.resize_terminal(80, 24)
+        await pilot.pause(0.1)
+        assert on_paper(app) == ""
+        await pilot.press("x", "x", "x")
+        assert on_paper(app) == lines(21, 42)
+        await pilot.resize_terminal(80, 13)
+        await pilot.pause(0.1)
+        assert on_paper(app) == lines(20, 30)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert story(app) == ["Good day."]
+
+    run(steps, INTRODUCED)
 
 
 def test_a_new_episode_shows_its_title():
