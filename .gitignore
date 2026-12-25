@@ -25,3 +25,7 @@ coverage.json
 .vscode/
 .idea/
 .DS_Store
+
+# Packed programs
+dist/
+packaging/build/

@@ -1,0 +1,86 @@
+name: Release
+
+# A tag like v0.3.0 packs the program with the games for each system and
+# attaches the three zips to the release of that tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    name: Pack for ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: linux, runner: ubuntu-22.04}
+          - {system: windows, runner: windows-latest}
+          - {system: macos, runner: macos-latest}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the games
+        uses: actions/checkout@v4
+        with:
+          repository: efirvida/fortress-games
+          path: games-source
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install ".[pack]"
+
+      - name: Pack
+        run: python packaging/build.py games-source
+
+      - name: Check that it starts
+        run: dist/fortress/fortress --version
+
+      - name: Zip
+        shell: bash
+        run: |
+          cd dist
+          if [ "${{ matrix.system }}" = "windows" ]; then
+            7z a -tzip "fortress-${{ matrix.system }}.zip" fortress
+          else
+            zip -r -y "fortress-${{ matrix.system }}.zip" fortress
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fortress-${{ matrix.system }}
+          path: dist/fortress-${{ matrix.system }}.zip
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/fortress-${{ matrix.system }}.zip
+
+      # Only where the repository says which itch.io page it is, and has its key:
+      # the variable ITCH_GAME (user/game) and the secret BUTLER_API_KEY.
+      - name: Publish on itch.io
+        if: startsWith(github.ref, 'refs/tags/') && vars.ITCH_GAME != ''
+        shell: bash
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          case "${{ matrix.system }}" in
+            linux) butler=linux-amd64; channel=linux ;;
+            windows) butler=windows-amd64; channel=windows ;;
+            macos) butler=darwin-amd64; channel=mac ;;
+          esac
+          curl -L -o butler.zip "https://broth.itch.zone/butler/$butler/LATEST/archive/default"
+          unzip -o butler.zip -d butler
+          ./butler/butler push dist/fortress "${{ vars.ITCH_GAME }}:$channel" --userversion "${GITHUB_REF_NAME#v}"
