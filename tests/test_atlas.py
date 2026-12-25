@@ -57,10 +57,8 @@ def test_ways_not_walked_are_shown_only_if_the_skin_shows_them(game):
     )
 
 
-def test_places_not_named_are_unknown_and_equal_names_are_one(game):
+def test_equal_names_are_one(game):
     told = Told()
-    told.hear(game, [])
-    assert draw(game, Skin(), told).lines[1] == "║?                           ║"
     state = game.session.state
     state.get_entity("pasillo").name = "Celda"
     told.hear(game, ["celda"])

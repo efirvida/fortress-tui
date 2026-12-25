@@ -49,16 +49,16 @@ def test_only_what_was_told_in_a_place_is_named(game):
         scene = look(game, Skin(), told=told)
         return scene.place, scene.things, scene.exits
 
-    assert named() == ("", (), ())
+    assert named() == ("Celda", (), ())
     told.hear(game, ["Una CELDA.", "Hay una llave oxidadas, y el nortes."])
     assert named() == ("Celda", (), ())
     told.hear(game, ["mirar llave  oxídada", "¿Norte?"])
     assert named() == ("Celda", ("Llave oxidada",), (Exit("norte", None),))
     play(game, "norte")
     told.hear(game, ["sur"])
-    assert named() == ("", (), (Exit("sur", "Celda"),))
+    assert named() == ("Pasillo", (), (Exit("sur", "Celda"),))
     play(game, "sur")
-    assert named()[2] == (Exit("norte", None),)  # been there, but it has no name yet
+    assert named()[2] == (Exit("norte", "Pasillo"),)
 
 
 def test_in_the_dark_only_the_place_is_learnt(game):
@@ -78,7 +78,7 @@ def test_nowhere_nothing_is_learnt(game):
     told.hear(game, ["Celda"])
     assert look(game, Skin(), told=told).place is None
     hero.spatial_anchor = "celda"
-    assert look(game, Skin(), told=told).place == ""
+    assert look(game, Skin(), told=told).place == "Celda"
 
 
 def test_only_the_names_after_a_colon_are_a_list():

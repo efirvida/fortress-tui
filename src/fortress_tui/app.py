@@ -6,6 +6,7 @@ import argparse
 import sys
 from collections import deque
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -675,13 +676,25 @@ class FortressApp(App[None]):
 
     def _tell(self, turn: Turn, command: str = "") -> None:
         self._told.hear(self.game, [command, *(line.text for line in turn.lines)])
+        before = self.scene
         self._look()
         around = look(self.game, self.skin.model_copy(update={"exits": "all"}))
         for line in turn.lines:
             if self.skin.introduction and line.kind == EPISODE_STARTED:
                 line = Line(line.kind, line.text.strip().rpartition("\n\n")[2])
             self._write(line, self.skin.typed, around)
+        self._arrive(before)
         self._show_scene()
+
+    def _arrive(self, before: Scene | None) -> None:
+        """Leave the last place behind at once, though the text is still typed.
+
+        What there is here waits for the story to tell it.
+        """
+        scene = self.scene
+        assert scene is not None  # it has just been looked at
+        if self._untyped and before is not None and before.place != scene.place:
+            self._refresh_panels(replace(scene, things=(), exits=()))
 
     def _look(self) -> None:
         self.scene = look(
@@ -782,16 +795,17 @@ class FortressApp(App[None]):
             "   ",
             "   ".join(f"{label}: {value}" for label, value in counters),
         ))
-        # A panel with nothing told says nothing: there may well be something.
-        none = words["nothing"] if self.skin.reveal == "all" else ""
+        # With nothing told there may well be something: it is not denied.
+        every = self.skin.reveal == "all"
         texts = {
             "place": _capital(words["dark"] if scene.place is None else scene.place),
-            "things": "\n".join(scene.things) or none,
+            "things": "\n".join(scene.things)
+            or words["nothing" if every else "unseen"],
             "carried": "\n".join(scene.carried) or words["nothing"],
             "exits": "\n".join(
                 f"{way.name} → {way.leads_to or words['unknown']}"
                 for way in scene.exits
-            ) or none,
+            ) or (words["nothing"] if every else ""),
             "map": "\n".join(scene.map),
         }
         for name in self.skin.panels:

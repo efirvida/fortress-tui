@@ -60,7 +60,7 @@ styles:                     # any event of the engine, plus `command` and `headi
 labels: {carried: Belongings}
 side: right                 # or left
 panels: [place, things, carried, exits, map]   # which ones, in this order
-reveal: told                # panels name only what the texts told there; or `all`
+reveal: told                # the place always; its things and ways, once the texts tell them; or `all`
 item: "  - "                # goes before each name in the lists of the story
 spaced: true                # blank lines around the place and the lists
 exits: visited              # only the ways already walked; `all` shows every one
