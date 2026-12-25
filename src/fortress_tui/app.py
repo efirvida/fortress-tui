@@ -1,0 +1,408 @@
+"""The terminal application: thin widgets over game, scene, sound and words."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections import deque
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from rich.style import Style
+from rich.text import Text
+from textual import events
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.suggester import Suggester
+from textual.theme import Theme
+from textual.widgets import Footer, Input, Static
+
+from fortress_engine.events.event_types import EPISODE_STARTED, EngineEvent
+
+from fortress_tui.game import Game, GameError, Line, Turn
+from fortress_tui.i18n import labels
+from fortress_tui.scene import Scene, look
+from fortress_tui.skin import Page, Skin, SkinError, load_skin
+from fortress_tui.sound import Speaker, cues_for, find_player
+from fortress_tui.words import History, complete, names_in, openings
+
+#: Texts kept on screen; older ones are dropped so that long games stay quick.
+KEPT_TEXTS = 400
+KEPT_EVENTS = 40
+#: Narrower than this, the panels would not leave 78 columns to the text.
+ROOMY = 112
+OWN_THEME = "game"
+THEMES = (OWN_THEME, "textual-dark", "textual-light")
+
+
+class Words(Suggester):
+    """Offers how to finish what is being typed."""
+
+    def __init__(self, finish: Callable[[str], str | None]) -> None:
+        super().__init__(use_cache=False, case_sensitive=True)
+        self._finish = finish
+
+    async def get_suggestion(self, value: str) -> str | None:
+        """Return the whole command suggested, as Textual expects it."""
+        return self._finish(value)
+
+
+class CommandInput(Input):
+    """Where commands are typed; the arrows walk through earlier ones."""
+
+    BINDINGS = [
+        Binding("up", "back", show=False),
+        Binding("down", "forward", show=False),
+        Binding("tab", "finish", show=False),
+        Binding("pageup", "app.read(-1)", show=False),
+        Binding("pagedown", "app.read(1)", show=False),
+    ]
+
+    def __init__(self, history: History, suggester: Suggester) -> None:
+        super().__init__(id="command", suggester=suggester)
+        self._history = history
+
+    def action_back(self) -> None:
+        """Show the command before."""
+        self._show(self._history.back(self.value))
+
+    def action_forward(self) -> None:
+        """Show the command after."""
+        self._show(self._history.forward(self.value))
+
+    def action_finish(self) -> None:
+        """Accept what is suggested."""
+        self.action_cursor_right()
+
+    def _show(self, command: str) -> None:
+        self.value = command
+        self.cursor_position = len(command)
+
+
+class Title(ModalScreen[None]):
+    """The pages before an episode; any key goes on."""
+
+    def __init__(self, pages: Sequence[Page], speaker: Speaker, hint: str) -> None:
+        super().__init__()
+        self._pages = list(pages)
+        self._speaker = speaker
+        self._hint = hint
+        self._page = -1
+
+    def compose(self) -> ComposeResult:
+        yield Static(id="page")
+        yield Static(self._hint, id="hint")
+
+    def on_mount(self) -> None:
+        self._turn(0)
+
+    def on_key(self, event: events.Key) -> None:
+        event.stop()
+        self._speaker.hush()
+        self._turn(self._page + 1)
+
+    def on_click(self) -> None:
+        self._speaker.hush()
+        self._turn(self._page + 1)
+
+    def _turn(self, number: int) -> None:
+        """Show page *number*, unless it was turned already."""
+        if number != self._page + 1 or number > len(self._pages):
+            return
+        self._page = number
+        if number == len(self._pages):
+            self.dismiss()
+        else:
+            page = self._pages[number]
+            self.query_one("#page", Static).update(
+                Text(page.text, style=Style.parse(page.style), justify="center")
+            )
+            self._speaker.play([page.play] if page.play else [])
+            self.set_timer(page.seconds, lambda: self._turn(number + 1))
+
+
+class FortressApp(App[None]):
+    """Any world of fortress-engine, played in a terminal."""
+
+    CSS_PATH = "app.tcss"
+    ENABLE_COMMAND_PALETTE = False
+
+    def __init__(
+        self,
+        start: Callable[[], Game],
+        skin: Skin,
+        *,
+        player: list[str] | None = None,
+        titles: bool = True,
+        game: Game | None = None,
+    ) -> None:
+        self._start = start
+        self.game = game or start()
+        self.skin = skin
+        self.words = labels(self.game.language, skin.labels)
+        super().__init__()
+        self.title = self.game.name
+        self.speaker = Speaker(skin, player)
+        self.scene: Scene | None = None
+        self._titles = titles
+        self._history = History()
+        self._openings = openings(self.game.vocabulary)
+        self._recent: deque[EngineEvent] = deque(maxlen=KEPT_EVENTS)
+        # Shown at the foot, so they speak the language of the world.
+        for key, action, label in (
+            ("f1", "help", "key_help"),
+            ("f2", "panels", "key_panels"),
+            ("f3", "debug", "key_debug"),
+            ("f4", "theme", "key_theme"),
+            ("f5", "sound", "key_sound"),
+            ("ctrl+n", "new_game", "key_new"),
+            ("ctrl+q", "quit", "key_quit"),
+        ):
+            self._bindings.key_to_bindings.pop(key, None)  # Textual has its own
+            self.bind(key, action, description=self.words[label])
+
+    # -- What there is ------------------------------------------------------
+
+    def compose(self) -> ComposeResult:
+        side = Vertical(
+            *(Static(id=f"panel-{name}", classes="panel") for name in self.skin.panels),
+            id="side",
+        )
+        middle = [VerticalScroll(id="story", can_focus=False), side]
+        yield Static(id="bar")
+        yield Horizontal(*(middle if self.skin.side == "right" else middle[::-1]))
+        yield Static(id="debug")
+        yield CommandInput(self._history, Words(self._finish))
+        yield Footer()
+
+    def on_mount(self) -> None:
+        colors = self.skin.colors
+        self.register_theme(Theme(
+            name=OWN_THEME,
+            primary=colors.primary,
+            accent=colors.accent,
+            foreground=colors.foreground,
+            background=colors.background,
+            surface=colors.background,
+            panel=colors.panel,
+            dark=colors.dark,
+        ))
+        self.theme = OWN_THEME
+        for name in self.skin.panels:
+            self.query_one(f"#panel-{name}").border_title = self.words[name]
+        self.query_one("#debug").display = False
+        self._begin()
+
+    def on_resize(self, event: events.Resize) -> None:
+        """Make room for the text in a narrow terminal."""
+        self.query_one("#side").display = (
+            bool(self.skin.panels) and event.size.width >= ROOMY
+        )
+
+    def _begin(self) -> None:
+        """Show a game that has just started."""
+        command = self.query_one(CommandInput)
+        command.disabled = False
+        command.placeholder = self.game.question or self.words["question"]
+        command.focus()
+        self._tell(self.game.opening)
+        self._show_title()
+
+    # -- What happens -------------------------------------------------------
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Play the command typed."""
+        command = event.value.strip()
+        event.input.clear()
+        if not command:
+            return
+        self._history.add(command)
+        asked = self._write(Line("command", f"> {command}"))
+        turn = self.game.play(command)
+        self._recent.extend(turn.events)
+        self._tell(turn)
+        self.speaker.play(cues_for(self.skin, turn.events))
+        if any(e.type == EPISODE_STARTED for e in turn.events):
+            self._show_title()
+        if self.game.is_over:
+            self._write(Line("system_message", self.words["over"]))
+            event.input.disabled = True
+        self._read_from(asked)
+
+    def _tell(self, turn: Turn) -> None:
+        self.scene = look(self.game, self.skin)
+        for line in turn.lines:
+            self._write(line)
+        self._refresh_panels(self.scene)
+
+    def _write(self, line: Line) -> Static:
+        """Add a text to the story."""
+        story = self.query_one("#story", VerticalScroll)
+        text = Text(
+            line.text.strip("\n"), style=Style.parse(self.skin.style_of(line.kind))
+        )
+        first = line.text.strip("\n").partition("\n")[0]
+        if self.scene is not None and first == self.scene.place:
+            text.stylize(Style.parse(self.skin.style_of("heading")), 0, len(first))
+        shown = Static(text, classes="line")
+        story.mount(shown)
+        for old in list(story.children)[:-KEPT_TEXTS]:
+            old.remove()
+        return shown
+
+    def _read_from(self, line: Static) -> None:
+        """Leave the end in sight, or *line* on top if what follows is longer."""
+        story = self.query_one("#story", VerticalScroll)
+        self.call_after_refresh(
+            story.scroll_to_widget, line, animate=False, top=True, force=True
+        )
+
+    def _show_title(self) -> None:
+        pages = self.skin.titles.get(self.game.episode_id, [])
+        if self._titles and pages:
+            self.push_screen(Title(pages, self.speaker, self.words["any_key"]))
+
+    def _finish(self, typed: str) -> str | None:
+        assert self.scene is not None  # nobody types before the game begins
+        return complete(
+            typed, self._openings, names_in(self.scene, self.skin.panels)
+        )
+
+    # -- Panels -------------------------------------------------------------
+
+    def _refresh_panels(self, scene: Scene) -> None:
+        words = self.words
+        counters = scene.counters or ((words["turn"], str(scene.turn)),)
+        self.query_one("#bar", Static).update(Text.assemble(
+            (f" {self.game.name}", "bold"),
+            "   ",
+            "   ".join(f"{label}: {value}" for label, value in counters),
+        ))
+        texts = {
+            "place": _capital(scene.place or words["dark"]),
+            "things": "\n".join(scene.things) or words["nothing"],
+            "carried": "\n".join(scene.carried) or words["nothing"],
+            "exits": "\n".join(
+                f"{way.name} → {way.leads_to or words['unknown']}"
+                for way in scene.exits
+            ) or words["nothing"],
+            "map": "\n".join(scene.map),
+        }
+        for name in self.skin.panels:
+            panel = self.query_one(f"#panel-{name}", Static)
+            panel.update(Text(texts[name], no_wrap=name == "map"))
+            panel.display = bool(texts[name])
+        self._refresh_debug()
+
+    def _refresh_debug(self) -> None:
+        state = self.game.session.state
+        flags = ", ".join(
+            f"{name}={value}" for name, value in sorted(state.flag_book.items())
+            if value is not False
+        )
+        self.query_one("#debug", Static).update(Text(
+            f"{state.current_episode_id} · {state.turn_number} · {flags}\n"
+            + "\n".join(
+                f"{event.type} {event.payload}" for event in reversed(self._recent)
+            )
+        ))
+
+    # -- Keys ---------------------------------------------------------------
+
+    def action_read(self, way: int) -> None:
+        """Go back or forward in the story, a page at a time."""
+        story = self.query_one("#story", VerticalScroll)
+        if way < 0:
+            story.scroll_page_up(animate=False)
+        else:
+            story.scroll_page_down(animate=False)
+
+    def action_help(self) -> None:
+        """Tell the words of the world; no turn goes by."""
+        if isinstance(self.screen, Title):
+            return
+        self._read_from(self._write(Line(
+            "system_message",
+            self.words["help"].replace("{words}", ", ".join(self._openings)),
+        )))
+
+    def action_panels(self) -> None:
+        """Show or hide the side."""
+        side = self.query_one("#side")
+        side.display = not side.display and bool(self.skin.panels)
+
+    def action_debug(self) -> None:
+        """Show or hide what the engine says to the interface."""
+        debug = self.query_one("#debug")
+        debug.display = not debug.display
+
+    def action_theme(self) -> None:
+        """Go to the next theme: that of the game, a dark and a light one."""
+        self.theme = THEMES[(THEMES.index(self.theme) + 1) % len(THEMES)]
+
+    def action_sound(self) -> None:
+        """Mute, or stop being muted."""
+        if not self.speaker.can_play:
+            self.notify(self.words["sound_none"])
+            return
+        self.speaker.muted = not self.speaker.muted
+        self.speaker.hush()
+        self.notify(self.words["sound_off" if self.speaker.muted else "sound_on"])
+
+    def action_new_game(self) -> None:
+        """Start again from the beginning."""
+        if isinstance(self.screen, Title):
+            return
+        self.speaker.hush()
+        self.game = self._start()
+        self._recent.clear()
+        self.query_one("#story").remove_children()
+        self._begin()
+
+    def on_unmount(self) -> None:
+        self.speaker.close()
+
+
+def _capital(name: str) -> str:
+    return name[:1].upper() + name[1:]
+
+
+def saves_of(world_id: str) -> Path:
+    """Return where the games of a world are saved."""
+    return Path.home() / ".local" / "share" / "fortress-tui" / f"{world_id}.db"
+
+
+def main(arguments: Sequence[str] | None = None) -> None:
+    """Play the world given in the command line."""
+    parser = argparse.ArgumentParser(
+        prog="fortress-tui", description="Play a world of fortress-engine."
+    )
+    parser.add_argument("world", help="folder of the world")
+    parser.add_argument("--skin", help="YAML file with the look of the game")
+    parser.add_argument("--saves", type=Path, help="where games are saved")
+    parser.add_argument("--seed", type=int, help="repeat the luck of a game")
+    parser.add_argument("--mute", action="store_true", help="play no sounds")
+    parser.add_argument(
+        "--no-titles", action="store_true", help="skip the pages before episodes"
+    )
+    args = parser.parse_args(arguments)
+
+    def start() -> Game:
+        saves = args.saves or saves_of(Path(args.world).resolve().name)
+        return Game(args.world, saves=saves, seed=args.seed)
+
+    print(f"{args.world}…", file=sys.stderr)  # a large world takes seconds
+    try:
+        game = start()
+        skin = load_skin(game.world_id, args.skin)
+    except (GameError, SkinError) as exc:
+        raise SystemExit(f"fortress-tui: {exc}") from exc
+    FortressApp(
+        start,
+        skin,
+        player=None if args.mute else find_player(),
+        titles=not args.no_titles,
+        game=game,
+    ).run()

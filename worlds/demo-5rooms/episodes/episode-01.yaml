@@ -1,16 +1,14 @@
 id: "episode-01"
-name: "Tutorial — 5 Rooms"
+name: "La fuga"
 order: 1
-description: "Un tutorial progresivo que demuestra las capacidades del motor: movimiento, inventario, llaves, puzzles."
-requires: []
+description: "Despiertas en una celda. La puerta está abierta. Alguien ha olvidado cerrarla, o quiere que salgas."
 start_anchor: "celda"
 goal:
   conditions:
-    - type: "flag_is_set"
-      params:
-        flag: "escapado"
-  output: "¡Has escapado del complejo! Has completado el tutorial."
-  side_effects: []
-carry_over:
-  inventory: []
-  flags: []
+    - {type: "entity_in_room", entity: "player", room: "camino"}
+  output: "El viento te da en la cara. ¡Estás fuera!"
+hints:
+  - when: [{type: "entity_not_in_room", entity: "cuchillo", room: "player"}]
+    texts: ["Hace falta algo que corte.", "En la cocina suele haber cuchillos."]
+  - texts: ["El jardín está al norte de la cocina.", "CORTAR ENREDADERAS CON CUCHILLO, y al norte."]
+carry_over: {inventory: [], flags: []}

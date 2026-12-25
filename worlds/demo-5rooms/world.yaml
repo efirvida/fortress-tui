@@ -1,2 +1,6 @@
+# El mundo de ejemplo de fortress-tui: cinco lugares, dos cosas y una salida.
 world_id: "demo_5rooms"
-name: "Demo — 5 Rooms Tutorial"
+name: "Cinco habitaciones"
+language: "es"
+protagonists: ["hero"]
+imports: ["std/es"]   # mirar, examinar, tomar y dejar ya vienen hechos

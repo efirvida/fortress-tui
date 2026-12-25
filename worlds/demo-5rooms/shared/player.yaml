@@ -1,6 +1,4 @@
 entity_id: "hero"
-type: "player"
+type: "persona"
 name: "Aventurero"
-components:
-  max_weight: 20
-spatial_anchor: null
+components: {description: "Eres tú, y quieres salir de aquí.", max_weight: 20, portable: false}

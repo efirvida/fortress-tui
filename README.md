@@ -1,157 +1,138 @@
 # fortress-tui
 
-**Terminal showcase for [fortress-engine](https://github.com/efirvida/fortress-engine) — a polished TUI that doubles as a developer reference for integrating the engine.**
+**Play any world of [fortress-engine](https://github.com/efirvida/fortress-engine) in the terminal, and give each one its own look with a single YAML file.**
 
-Interactive fiction engines are headless: they parse commands, validate actions, and emit events, but they never paint a pixel. `fortress-tui` is a reference implementation of one possible presentation layer — a Textual-based TUI that subscribes to the engine's event bus and renders the game. It exists so developers can see exactly how a UI plugs into the engine, and use it as a starting point for their own.
+The engine plays the game and says what happens; it never paints, colours or sounds. This project is an example of the other half: an interface that listens to those events and turns them into atmosphere. Use it as it is, write a skin for your world, or read it to build an interface of your own.
 
-Not every game needs this interface. Some worlds will want a minimal REPL, others a rich dashboard, others an AI-chat wrapper. This project is one concrete, working example: **a first step, not the destination.**
+| La Fortaleza (1995) | Zork I, II and III |
+|---|---|
+| ![La Fortaleza](docs/fortaleza.svg) | ![Zork](docs/zork.svg) |
 
-## Features
-
-- **Multi-panel TUI** — narrative, live status, command input
-- **Exploration map** — visited rooms, traversed passages, and the current position rendered from the macro graph and movement events
-- **Scrollable narrative history** with per-event-type coloring
-- **Live side panel** — current room, room items, inventory, weight, exits, turn counter
-- **Input with history** (↑/↓) and verb autocomplete
-- **World-aware commands** — the TUI reads the world's `vocabulary.yaml` for verb aliases; TUI-local commands (help, look, inventory) are loaded from the world vocabulary and fall back to a default catalog
-- **Media-ready render layer** — text today; image and audio renderers designed in and ready for engine events that don't exist yet (see [Architecture](#architecture))
-- **Internationalized UI** — the interface adapts to the world's declared language (`world.yaml → language`), not hardcoded strings
-- **Dark/light themes** and a debug overlay (flags, raw events, graph state)
+Same program, two skins.
 
 ## Quickstart
 
-Requirements: Python 3.11+
+Python 3.11 or later.
 
 ```bash
 pip install -e ".[dev]"
-fortress-tui --world worlds/demo-5rooms
+fortress-tui worlds/demo-5rooms
+
+# The worlds of the engine, from a copy of its repository:
+fortress-tui ../fortaleza/worlds/fortaleza
+fortress-tui ../fortaleza/worlds/zork
 ```
 
-Run the bundled `demo-5rooms` tutorial world: move through five rooms, pick up a rusty key and a kitchen knife, cut the vines, and escape.
+| Option | |
+|---|---|
+| `--skin FILE` | Use this skin instead of the bundled one |
+| `--saves FILE` | Where games are saved (default: `~/.local/share/fortress-tui/`) |
+| `--seed N` | Repeat the luck of a game |
+| `--mute`, `--no-titles` | No sounds; no pages before the episodes |
 
-## Usage
+| Key | |
+|---|---|
+| `↑` `↓`, `Tab` | Earlier commands; finish the word being typed |
+| `PgUp` `PgDn` | Read back |
+| `F1` | The words this world understands |
+| `F2` `F3` `F4` `F5` | Panels, what the engine says, theme, sound |
+| `Ctrl+N` `Ctrl+Q` | New game, quit |
 
-```
-fortress-tui [--world <path>] [--theme dark|light]
-```
+What can be typed (saving, undoing, asking for a hint…) is up to each world and its vocabulary: the interface adds no words. The panels need 112 columns; in a narrower terminal they start hidden.
 
-| Command | Action |
-|---------|--------|
-| `fortress-tui --world worlds/demo-5rooms` | Run the bundled demo world |
-| `fortress-tui --world ../fortaleza/worlds/fortaleza` | Run any fortress-engine world |
+## Skins
 
-> **Language note:** the TUI is language-agnostic. The language of the
-> interface and the available in-game verbs are defined by the world's
-> `world.yaml → language` and its `vocabulary.yaml`. The bundled
-> `demo-5rooms` world happens to be in Spanish; a world declared as
-> `language: "en"` would surface English verbs and English UI strings.
+A skin is a YAML file with everything that belongs to one game. The bundled ones are in [`src/fortress_tui/skins/`](src/fortress_tui/skins), named after the `world_id` of their world and found by it; [`demo_5rooms.yaml`](src/fortress_tui/skins/demo_5rooms.yaml) is a small one to copy. **Everything is optional**, and a mistake is reported with its reason before the game starts.
 
-The `demo-5rooms` world's vocabulary is defined in `worlds/demo-5rooms/shared/vocabulary.yaml`. For this Spanish-language world, the engine accepts these verbs:
-
-| Command | Action | Defined in |
-|---------|--------|-----------|
-| `ir <dirección>` / `norte`, `sur`, `este`, `oeste` | Move between rooms | `vocabulary.yaml` (verbs + movement_verbs) |
-| `mirar` / `leer <objeto>` | Describe the current room or an object | `vocabulary.yaml` (verbs) |
-| `inventario` / `inv` | List carried items | `vocabulary.yaml` (verbs) |
-| `coger <objeto>` / `tomar` / `agarrar` | Take an item | `vocabulary.yaml` (verbs) |
-| `ayuda` | Show TUI command help | TUI default catalog (overridable in world vocabulary) |
-
-**In a world with `language: "en"`**, the vocabulary would declare English verb groups (e.g. `go`, `look`, `take`, `inventory`) and the TUI would load its English UI string catalog — no TUI code change required.
-
-## Architecture
-
-```
-┌──────────────────────────────────────────────────────────────┐
-│                           fortress-tui                            │
-│                                                                │
-│  ┌─────────────────┐      ┌────────────────────────────────┐  │
-│  │   engine_bridge  │      │  render layer (media-ready)    │  │
-│  │                  │      │  ┌───────────┐ ┌────────────┐  │  │
-│  │  builds engine,  │──────▶│  text       │ │ image      │  │  │
-│  │  subscribes to   │events│  renderer   │ │ renderer   │  │  │
-│  │  EventBus        │      │  (active)   │ │ (designed) │  │  │
-│  └────────┬─────────┘      │  ┌───────────┐ ┌────────────┐  │  │
-│           │                │  │ audio     │ │  ...       │  │  │
-│  ┌────────▼─────────┐      │  │ backend   │ │            │  │  │
-│  │  Textual widgets  │      │  │ (noop)    │ │            │  │  │
-│  │  narrative/status │◀────┘  └───────────┘ └────────────┘  │  │
-│  │  /input           │      └────────────────────────────────┘  │
-│  └────────┬─────────┘                                           │
-│           │ execute_turn(text)                                  │
-│  ┌────────▼─────────┐                                           │
-│  │  fortress-engine  │  (headless — graph engine, event bus)    │
-│  └──────────────────┘                                           │
-└──────────────────────────────────────────────────────────────────┘
+```yaml
+colors: {primary: "#aa0000", accent: "#ffff55", background: "#0a0a0a", panel: "#1a0a0a", foreground: "#c8c8c8", dark: true}
+styles:                     # any event of the engine, plus `command` and `heading`
+  error_output: "bright_red"
+labels: {carried: Belongings}
+side: right                 # or left
+panels: [place, things, carried, exits, map]   # which ones, in this order
+exits: visited              # only the ways already walked; `all` shows every one
+hidden: [some_thing_id]     # never named in the panels
+counters: {Score: score}    # flags of the world, in the top bar
+compass: {fore: [0, -1]}    # where other passage names point to, for the map
+titles:                     # pages before each episode
+  episode-01:
+    - {text: "MY GAME", style: "bold red", play: thunder, seconds: 2}
+sounds: {…}
+cues: […]
 ```
 
-```
-src/fortress_tui/
-├── app.py               # Textual App entrypoint
-├── engine_bridge.py     # Builds engine, subscribes to EventBus → render layer
-├── commands.py          # TUI command dispatch: world-vocabulary verbs + TUI-local fallback (help/look/inventory)
-├── i18n.py              # UI string catalog keyed by world language (fallback when unsupported)
-├── theme.py             # Textual CSS themes (dark/light)
-├── render/
-│   ├── renderer.py      # Media dispatch: event → text/image/audio renderer
-│   ├── text_renderer.py # Active: narration events → narrative panel
-│   ├── image_renderer.py# Designed: terminal protocols (kitty/sixel/unicode)
-│   └── audio_backend.py # Designed: NoopAudioBackend default, external player optional
-├── screens/
-│   └── game.py          # Main game screen layout
-└── widgets/
-    ├── narrative.py     # Scrollable narrative panel
-    ├── status.py        # Side status panel
-    ├── map.py           # Exploration map: visited rooms, traversed passages, position
-    └── command_input.py # Input with history + autocomplete
+The interface speaks the `language` of the world (English and Spanish so far; another falls back to English).
+
+### Sounds
+
+A **cue** ties an event to a sound. `where` compares what the event tells, and a dot looks inside a part of it:
+
+```yaml
+cues:
+  - {event: episode_completed, play: victory}
+  - {event: game_over, where: {reason: player_death}, play: defeat}
+  - {event: error_output, where: {data.gate_code: text_closed}, play: bump}
+  - {event: action_resolved, where: {hyper_edge_id: ring_the_bell}, play: bell}
 ```
 
-### Design principle: exploration map
+The last one is how any action of a world gets its own sound. `F3` shows the events as they come, to find the one you want.
 
-The macro graph already knows every room and passage (`get_edges_from_anchor`), and the engine emits `entity_entered`/`entity_teleported` on every movement. The map widget tracks visited anchors from those events and renders the traversed world — visited rooms by name, known-but-unvisited passages as unexplored, and a marker at the protagonist's current position. The engine stays authoritative; the map is a pure projection of engine events and state.
+A **sound** is a list of steps, each lasting `ms` with a silence of `gap` after it:
 
-### Design principle: internationalized UI
+```yaml
+sounds:
+  bump:
+    - {glide: [500, 5, -5], ms: 1.5, gap: 0.5}   # from 500 Hz to 5, by -5
+    - {hz: 20, ms: 200}
+  thunder:
+    - {noise: [100, 900], times: 80, ms: 4}      # 80 notes by chance
+    - {sound: bump, times: 2}                    # another sound
+```
 
-The TUI is **language-agnostic**, just like the engine. Every world declares its language in `world.yaml` (`language`, plus its `vocabulary.yaml` for verb aliases and `messages` for world-authored strings). The TUI:
+There are also `wave: [height, length, noise]` and `jitter`. They are played as square waves, like the speaker of an old PC, by whatever the system has: `pw-play`, `paplay`, `aplay`, `afplay`, `ffplay`, or Windows itself. Without any, the game is silent.
 
-- Loads its UI string catalog keyed by the world's declared language — panel titles, help text, welcome/error messages.
-- If the world's language is not in the catalog yet, falls back to a default catalog without breaking.
-- Routes TUI-local verbs (help/look/inventory) through the world's vocabulary when defined, falling back to a default catalog alias otherwise.
+### The bundled skins
 
-Engine narration text is already localized by the engine's narrator; the TUI never duplicates that responsibility.
+- **La Fortaleza** sounds as the 1995 program did, and only when it did: walking into a closed door, winning a part, dying, and the thunder of its title pages. The notes come from its Pascal source.
+- **Zork** is white on blue with the score and moves of its status line. The originals had no sound, so neither has this. Its panels do not list what is around nor the ways not walked yet, which would give puzzles away.
 
-### Design principle: media-ready render layer
+## How it works
 
-The engine emits **events** — not text. Text is just one possible rendering of an event. The `engine_bridge` delivers raw events to a render layer that dispatches by event type and payload:
+```
+ command ──▶ game.py ──▶ fortress-engine
+                │
+                ▼  Turn: texts and events
+   ┌────────────┼──────────────┐
+scene.py     app.py        sound.py
+panels, map  the terminal  cues → notes → speakers
+                ▲
+             skin.py  (one YAML per game)
+```
 
-- **Today**: every narration event renders as text (the template narrator's output).
-- **Tomorrow**: when the engine starts emitting events with image or audio references, the same dispatch routes them to the image renderer and audio backend — no bridge changes required.
+| Module | |
+|---|---|
+| `game.py` | The only one that builds and drives the engine, through its public API: `build_session` and `execute_turn` |
+| `scene.py` | What the panels show, computed from the state after each turn (`perceive`, `get_visible_edges`). Nothing is remembered, so undoing and loading just work |
+| `skin.py` | Reads and checks skins |
+| `sound.py` | Which sounds, their waves, and playing them |
+| `words.py`, `i18n.py` | Typing help; the interface's own texts |
+| `app.py`, `app.tcss` | The Textual application: thin widgets over the rest |
 
-This is the integration pattern the showcase exists to demonstrate: **UI listens to the engine, not the other way around.**
+Rules worth keeping in an interface of your own:
+
+1. **The interface listens to the engine**; the engine never knows it exists, and worlds never mention an interface.
+2. **Only `execute_turn` changes the game.** Everything else reads.
+3. Give `build_session` its `output` from the start: by the time you can subscribe to events, the first episode has already been announced.
 
 ## Development
 
 ```bash
-pip install -e ".[dev]"
-pytest                # run the test suite
-textual run --dev src/fortress_tui/app.py --world worlds/demo-5rooms  # dev mode
+pytest --cov=src/fortress_tui --cov-branch --cov-report=term-missing -q
 ```
 
-## Roadmap
-
-The project is planned as epics tracked in [GitHub issues](https://github.com/efirvida/fortress-tui/issues):
-
-| Epic | Issues | Status |
-|------|--------|--------|
-| `epic:fundacion` — repo, CI, docs | #1, #14 | In progress |
-| `epic:core-tui` — playable TUI core | #2–#7, #15, #17 | Planned |
-| `epic:media-ready` — image/audio render layer | #8–#10 | Designed |
-| `epic:pulido` — themes, debug, autocomplete | #11–#13 | Planned |
-
-## Related
-
-- [fortress-engine](https://github.com/efirvida/fortress-engine) — the headless engine this TUI renders
-- [La Fortaleza (1995)](https://github.com/merchise/fortaleza) — the classic text adventure that inspired the engine
+Coverage must stay above 99%, statements and branches; see [AGENTS.md](AGENTS.md).
 
 ## License
 
-MIT
+MIT (the engine it runs on is GPLv3), except `src/fortress_tui/skins/fortaleza.yaml`: its title pages and sounds are adapted from *La Fortaleza*, © 1992–2013 Miguel Cepero, GPLv3 or later. The screenshots show texts of that game and of Zork, © Microsoft, published under the MIT licence.

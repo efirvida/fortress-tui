@@ -1,0 +1,23 @@
+# Cada paso va en un sentido, porque su nombre es distinto en cada lado.
+- {macro_edge_id: "celda_pasillo", from_anchor: "celda", to_anchor: "pasillo", direction: "unidirectional", passage_name: "norte"}
+- {macro_edge_id: "pasillo_celda", from_anchor: "pasillo", to_anchor: "celda", direction: "unidirectional", passage_name: "sur"}
+- macro_edge_id: "pasillo_biblioteca"
+  from_anchor: "pasillo"
+  to_anchor: "biblioteca"
+  direction: "unidirectional"
+  passage_name: "este"
+  passage_description: "Una puerta con candado."
+  requires_flag: "candado_abierto"
+  refusal: "El candado no cede."
+- {macro_edge_id: "biblioteca_pasillo", from_anchor: "biblioteca", to_anchor: "pasillo", direction: "unidirectional", passage_name: "oeste"}
+- {macro_edge_id: "pasillo_cocina", from_anchor: "pasillo", to_anchor: "cocina", direction: "unidirectional", passage_name: "oeste"}
+- {macro_edge_id: "cocina_pasillo", from_anchor: "cocina", to_anchor: "pasillo", direction: "unidirectional", passage_name: "este"}
+- {macro_edge_id: "cocina_jardin", from_anchor: "cocina", to_anchor: "jardin", direction: "unidirectional", passage_name: "norte"}
+- {macro_edge_id: "jardin_cocina", from_anchor: "jardin", to_anchor: "cocina", direction: "unidirectional", passage_name: "sur"}
+- macro_edge_id: "jardin_camino"
+  from_anchor: "jardin"
+  to_anchor: "camino"
+  direction: "unidirectional"
+  passage_name: "norte"
+  requires_flag: "paso_libre"
+  refusal: "Las enredaderas no te dejan pasar."

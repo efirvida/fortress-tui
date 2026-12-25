@@ -1,0 +1,15 @@
+Screen { background: $background; color: $foreground; }
+#bar { height: 1; background: $primary; color: $background; }
+Horizontal { height: 1fr; }
+#story { width: 1fr; padding: 0 0 0 1; scrollbar-size-vertical: 1; }
+.line { width: 100%; height: auto; margin-bottom: 1; }
+#side { width: 32; height: 100%; overflow-y: auto; scrollbar-size-vertical: 1; }
+.panel {
+    height: auto; padding: 0 1; background: $panel;
+    border: round $primary; border-title-color: $accent;
+}
+#debug { height: 9; background: $panel; overflow-y: auto; }
+#command { background: $panel; border: tall $primary; }
+Title { align: center middle; background: $background; }
+#page { width: 100%; content-align: center middle; text-align: center; height: 1fr; }
+#hint { width: 100%; text-align: center; color: $foreground 50%; height: 1; }

@@ -16,4 +16,4 @@ def test_package_imports() -> None:
 
 def test_version_exposed() -> None:
     assert isinstance(fortress_tui.__version__, str)
-    assert fortress_tui.__version__ == "0.1.0"
+    assert fortress_tui.__version__ == "0.2.0"
