@@ -43,7 +43,7 @@ from fortress_tui.library import LibraryError, find
 from fortress_tui.notes import keep, notes_of, recall
 from fortress_tui.pictures import WAYS, Backdrop, Way, way_to_draw
 from fortress_tui.reading import pages, same_place, torn
-from fortress_tui.scene import Scene, Told, look, parts, same
+from fortress_tui.scene import Exit, Scene, Told, look, parts, same
 from fortress_tui.skin import Page, Skin, SkinError, load_skin
 from fortress_tui.sound import Speaker, cues_for, find_player
 from fortress_tui.words import History, complete, names_in, openings
@@ -190,11 +190,14 @@ class Story(VerticalScroll):
 class Paragraph(Static):
     """A text of the story that knows what it says, to be dressed again."""
 
-    def __init__(self, line: Line, around: Scene, place: str | None) -> None:
+    def __init__(
+        self, line: Line, around: Scene, place: str | None, ways: Sequence[Exit]
+    ) -> None:
         super().__init__(classes=f"line {line.kind}")
         self.line = line
-        self.ways = [way.name for way in around.exits]
-        self.names = [*around.things, *around.carried, *self.ways]
+        #: Those the player may know to be ways: another is just one more thing.
+        self.ways = [way.name for way in ways]
+        self.names = [*around.things, *around.carried, *(way.name for way in around.exits)]
         self.place = place
 
     def render_lines(self, crop: Region) -> list[Strip]:
@@ -696,7 +699,9 @@ class FortressApp(App[None]):
         """Add a text to the story, at once or to be *typed*."""
         story = self.query_one("#story", VerticalScroll)
         assert self.scene is not None  # nothing is told before there is a scene
-        shown = Paragraph(line, around or self.scene, self.scene.place)
+        shown = Paragraph(
+            line, around or self.scene, self.scene.place, look(self.game, self.skin).exits
+        )
         text = shown.dress(self.skin)
         shown.update(self._hide(text, 0) if typed else text)
         if typed:

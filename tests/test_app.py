@@ -633,6 +633,25 @@ def test_a_text_is_laid_out_by_its_parts(said):
     }))
 
 
+def test_a_way_not_walked_yet_looks_like_one_more_thing(said):
+    """Its colour would give away the secret ones."""
+    skin = Skin(exits="visited", styles={"thing": "green", "way": "blue"})
+
+    async def steps(app, pilot):
+        def colours():
+            shown = list(app.query(module.Paragraph))[-1].dress(app.skin)
+            return {
+                shown.plain[span.start:span.end]: str(span.style) for span in shown.spans
+            }
+
+        await order(app, pilot, "mirar")
+        assert colours()["Norte"] == colours()["Llave oxidada"] == "green"
+        await order(app, pilot, "norte", "sur", "mirar")
+        assert colours()["Norte"] == "blue"
+
+    run(steps, skin)
+
+
 def test_without_a_layout_a_text_is_as_told(said):
     async def steps(app, pilot):
         await order(app, pilot, "mirar")
