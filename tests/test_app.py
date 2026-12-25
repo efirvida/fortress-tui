@@ -838,13 +838,43 @@ def test_nothing_is_seen_in_the_dark(illustrated, monkeypatch):
 
 def test_pictures_stop_and_go_away_with_a_key(illustrated):
     async def steps(app, pilot):
-        for state in ((False, "with"), (False, None), (True, "with")):
+        for state in ((True, "with"), (False, None), (False, "with")):
             await pilot.press("f8")
             await pilot.pause()
             assert (app.backdrop.moving, shown(app)) == state
         assert notices(app) == [
-            "Imágenes quietas", "Sin imágenes", "Imágenes con movimiento",
+            app.words["pictures_blocks"],
+            "Imágenes con movimiento", "Sin imágenes", "Imágenes quietas",
         ]
+
+    run(steps, illustrated)
+
+
+def test_sixels_have_no_movement_to_choose(illustrated):
+    async def steps(app, pilot):
+        for name in (None, "with"):
+            await pilot.press("f8")
+            await pilot.pause()
+            assert (app.backdrop.moving, shown(app)) == (False, name)
+        assert notices(app) == ["Sin imágenes", "Imágenes quietas"]
+
+    run(steps, illustrated, pictures="sixel")
+
+
+def test_sixels_are_sent_whole_after_another_screen(illustrated):
+    """The other screen was drawn over them."""
+    async def steps(app, pilot):
+        app.clear_notifications()
+        await pilot.pause()
+        app.refresh(layout=True)
+        await pilot.pause()
+        assert app.backdrop._sent
+        await pilot.press("f1")
+        await pilot.pause()
+        assert not app.backdrop._sent
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.backdrop._sent
 
     run(steps, illustrated, pictures="sixel")
 

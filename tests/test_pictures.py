@@ -113,6 +113,8 @@ def test_what_is_out_of_the_window_or_has_no_picture_stays(film):
 
 def test_frames_go_by_unless_it_stands_still(film, tmp_path):
     made = backdrop("blocks", film)
+    assert not made.turn()  # still, until told otherwise
+    made.moving = True
 
     def colour():
         drawn = list(behind(made, line("")))[-1].style.bgcolor.triplet
@@ -140,27 +142,70 @@ def test_a_line_is_drawn_again_only_if_it_changes(film):
     assert behind(made, line("go")) is not first
 
 
-def test_sixels_go_row_by_row_with_the_letters_over_them(film, monkeypatch):
+@pytest.fixture
+def encoded(monkeypatch):
+    """What is turned into sixels: its width in cells."""
     sent = []
+    monkeypatch.setattr(
+        module, "image_to_sixels",
+        lambda image, options: sent.append(image.width // 10) or f"<{image.width // 10}>",
+    )
+    return sent
 
-    def encode(image, options):
-        sent.append(image.size)
-        return f"<{len(sent)}>"
 
-    monkeypatch.setattr(module, "image_to_sixels", encode)
+def written(strip):
+    """What a line sends, without colours."""
+    assert strip.cell_length == 20
+    assert [bool(segment.control) for segment in strip] == [True]
+    return re.sub(r"\x1b\[[\d;]*m", "", strip.text).replace("\x1b", "")
+
+
+def test_sixels_go_under_the_letters(film, encoded):
     made = backdrop("sixel", film)
-    drawn = behind(made, line(" go  on"), y=1)
-    assert drawn.cell_length == 20
-    assert [bool(segment.control) for segment in drawn] == [True]
-    bare = re.sub(r"\x1b\[[\d;]*m", "", drawn.text)
-    assert bare == "\x1b[4;4H<1>\x1b[4;5Hgo\x1b[4;9Hon\x1b[4;24H"
-    assert sent == [(200, 20)]
-    behind(made, line("other"), y=1)
-    assert sent == [(200, 20)]  # each row is encoded once
-    # Covered, or sharing the row with something else, it is drawn with cells.
+    # From the first cell without text to the last one, and the letters over it.
+    assert written(behind(made, line(" go  on"), y=1)) == (
+        "[4;4H<20>[4;5Hgo[4;9Hon[4;24H"
+    )
+    assert written(behind(made, line("go"), y=2)) == "[5;6H<18>[5;4Hgo[5;24H"
+    assert written(behind(made, line("x" * 20), y=3)) == "[6;4H" + "x" * 20 + "[6;24H"
+
+
+def test_only_what_changes_is_sent_again(film, encoded):
+    made = backdrop("sixel", film)
+    behind(made, line("go"), y=1)
+    assert written(behind(made, line("go"), y=1)) == "[4;24H"
+    assert written(behind(made, line("go on"), y=1)) == "[4;6H on[4;24H"
+    assert encoded == [18]
+    # Where a letter goes away the picture comes back, and only there.
+    assert written(behind(made, line("go"), y=1)) == "[4;6H<3>[4;24H"
+    made.begin_again()
+    assert written(behind(made, line("go"), y=1)) == "[4;6H<18>[4;4Hgo[4;24H"
+    assert encoded == [18, 3]  # what was encoded is kept
+    made.fit(Size(20, 5), BLACK)
+    assert written(behind(made, line("go"), y=1)) == "[4;6H<18>[4;4Hgo[4;24H"
+    assert encoded == [18, 3, 18]
+
+
+def test_wide_letters_take_two_columns_over_sixels(film, encoded):
+    strip = Strip([Segment("世 x" + " " * 16)], 20)
+    drawn = written(behind(backdrop("sixel", film), strip))
+    assert drawn == "[3;8H<16>[3;4H世 x[3;24H"
+
+
+def test_under_something_else_sixels_give_way_to_cells(film, encoded):
+    made = backdrop("sixel", film)
+    behind(made, line("go"), y=1)
     assert behind(made, line("go"), y=1, alone=False).text == "go" + "▀" * 18
     assert behind(made, line("go", 9), y=1).text == "go" + "▀" * 7
-    assert sent == [(200, 20)]
+    # And then the whole row is sent again.
+    assert written(behind(made, line("go"), y=1)) == "[4;6H<18>[4;4Hgo[4;24H"
+
+
+def test_sixels_do_not_move(film, encoded):
+    made = backdrop("sixel", film)
+    made.moving = True
+    assert not made.can_move and not made.turn()
+    assert len(made._frames) == 1  # the others are not even read
 
 
 def test_a_real_sixel_says_its_height(film):

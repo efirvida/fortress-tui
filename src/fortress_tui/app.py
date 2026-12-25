@@ -7,6 +7,7 @@ import sys
 from collections import deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from rich.style import Style
 from rich.text import Text
@@ -162,7 +163,12 @@ class Story(VerticalScroll):
         self._backdrop = backdrop
 
     def render_lines(self, crop: Region) -> list[Strip]:
-        return self.illustrate(self, crop, super().render_lines(crop))
+        lines = super().render_lines(crop)
+        # The texts, one after another and as wide as this, cover all but the end.
+        told = self.children[-1].region.bottom if self.children else 0
+        bare = max(0, min(told - self.region.y - crop.y, len(lines)))
+        rest = Region(crop.x, crop.y + bare, crop.width, crop.height - bare)
+        return lines[:bare] + self.illustrate(self, rest, lines[bare:])
 
     def illustrate(self, widget: Widget, crop: Region, lines: list[Strip]) -> list[Strip]:
         """Put the picture behind the *lines* of a *widget* in this window."""
@@ -170,6 +176,8 @@ class Story(VerticalScroll):
         self._backdrop.fit(window.size, self.background_colors[1].rgb)
         # Nothing may be over a row of sixels: neither a screen nor a notice.
         alone = self.screen.is_active and not self.screen.query("Toast")
+        if not self.screen.is_active:
+            self._backdrop.begin_again()
         start = widget.region.offset + crop.offset - window.offset
         return [
             self._backdrop.behind(line, start + (0, number), window.offset, alone)
@@ -495,6 +503,7 @@ class FortressApp(App[None]):
 
     def on_resize(self, event: events.Resize) -> None:
         """Make room for the text in a narrow terminal."""
+        self.backdrop.begin_again()
         self._make_room(event.size.width)
 
     def _make_room(self, width: int) -> None:
@@ -556,6 +565,11 @@ class FortressApp(App[None]):
         self.query_one(CommandInput).placeholder = (
             (self.game.question or self.words["question"]) if self.skin.extras else ""
         )
+
+    def push_screen(self, *args: Any, **options: Any) -> Any:
+        """Go to another screen, which is drawn over the picture."""
+        self.backdrop.begin_again()
+        return super().push_screen(*args, **options)
 
     # -- What happens -------------------------------------------------------
 
@@ -644,12 +658,13 @@ class FortressApp(App[None]):
         """Type a little more of the story, once nothing covers it."""
         if not self._untyped or len(self.screen_stack) > 1:
             return
+        # What is hidden takes its place already: nothing has to be laid out again.
         shown, text = self._untyped[0]
         self._letters += TYPED_AT_ONCE
         if self._letters < len(text):
-            shown.update(self._hide(text, self._letters))
+            shown.update(self._hide(text, self._letters), layout=False)
         else:
-            shown.update(text)
+            shown.update(text, layout=False)
             self._untyped.popleft()
             self._letters = 0
             self._show_scene()
@@ -657,7 +672,7 @@ class FortressApp(App[None]):
     def _type_all(self) -> None:
         """Show at once whatever was still to be typed."""
         for shown, text in self._untyped:
-            shown.update(text)
+            shown.update(text, layout=False)
         self._untyped.clear()
         self._letters = 0
         self._show_scene()
@@ -761,16 +776,16 @@ class FortressApp(App[None]):
         side.display = not side.display and bool(self.skin.panels)
 
     def action_pictures(self) -> None:
-        """Go from moving pictures to still ones, to none, and back."""
-        if self.backdrop.way == "none":
+        """Go from still pictures to moving ones, to none, and back."""
+        picture = self.backdrop
+        if picture.way == "none":
             self.notify(self.words["pictures_none"])
             return
-        picture = self.backdrop
-        if self._pictured and picture.moving:
-            picture.moving = False
+        if self._pictured and picture.can_move and not picture.moving:
+            picture.moving = True
         else:
             self._pictured = not self._pictured
-            picture.moving = self._pictured
+            picture.moving = False
         self._show_picture()
         self.notify(self.words[
             "pictures_off" if not self._pictured

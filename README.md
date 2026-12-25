@@ -39,7 +39,7 @@ fortress-tui ../fortaleza/worlds/zork
 | `F1` | Help: the words this world understands, and the keys |
 | `F7` | From the enriched mode to the original one, and back |
 | `F2` `F6` | Panels; the map of where you have been |
-| `F8` | Pictures: moving, still, none |
+| `F8` | Pictures: still, moving, none (they do not move with sixels, which are too slow for it) |
 | `F3` `F4` `F5` | What the engine says, theme, sound |
 | `Ctrl+S` `Ctrl+L` | Save the game; load it, also after dying |
 | `Ctrl+N` `Ctrl+Q` | New game, quit |
