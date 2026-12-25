@@ -16,7 +16,7 @@ from textual.widgets import OptionList, Static
 from fortress_engine.engine.state import WorldState
 
 from fortress_tui import app as module
-from fortress_tui.app import FortressApp, Help, Map, Reader, Saves, Title, main, saves_of
+from fortress_tui.app import FortressApp, Help, Map, Paragraph, Reader, Saves, Title, main, saves_of
 from fortress_tui.game import Game, Line, Saved, Turn
 from fortress_tui.library import LibraryError
 from fortress_tui.skin import Skin, load_skin
@@ -1000,6 +1000,20 @@ def test_the_picture_fills_the_window_behind_the_texts(illustrated):
         assert "".join(s.text for s in lines[window.y]).startswith("▀La fuga▀")
 
     run(steps, illustrated)
+
+
+def test_the_texts_do_not_touch_the_panels():
+    async def steps(app, pilot):
+        story = app.query_one("#story")
+        app._write(Line("system_message", "x " * 300))
+        await pilot.pause()
+        line = app.query(Paragraph).last()
+        assert story.scrollable_content_region.right - line.content_region.right == 2
+        await pilot.press("f7")  # as many columns as there were
+        await pilot.pause()
+        assert story.scrollable_content_region.right - line.content_region.right == 0
+
+    run(steps)
 
 
 def test_the_picture_moves_only_in_sight(illustrated):
