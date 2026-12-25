@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from itertools import chain, count
+from itertools import chain
 
 from fortress_tui.game import Game
 from fortress_tui.scene import LINKS, Told, place_of
@@ -116,10 +116,12 @@ def _lay_out(
 
 def _farther(column: int, row: int) -> Iterator[Spot]:
     """Every spot of three columns, from *row* away."""
-    for away in count():
+    away = 0
+    while True:
         for y in (row + away, row - away):
             for x in (column, column + 1, column - 1):
                 yield x, y
+        away += 1
 
 
 def _paint(
