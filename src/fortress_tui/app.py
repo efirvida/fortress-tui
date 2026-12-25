@@ -24,7 +24,7 @@ from fortress_engine.events.event_types import EPISODE_STARTED, EngineEvent
 from fortress_tui.game import Game, GameError, Line, Turn
 from fortress_tui.i18n import labels
 from fortress_tui.reading import pages, same_place
-from fortress_tui.scene import Scene, look
+from fortress_tui.scene import Scene, Told, listed, look
 from fortress_tui.skin import Page, Skin, SkinError, load_skin
 from fortress_tui.sound import Speaker, cues_for, find_player
 from fortress_tui.words import History, complete, names_in, openings
@@ -221,6 +221,7 @@ class FortressApp(App[None]):
         self.title = self.game.name
         self.speaker = Speaker(skin, player)
         self.scene: Scene | None = None
+        self._told = Told()
         self._titles = titles
         self._history = History()
         self._openings = openings(self.game.vocabulary)
@@ -302,7 +303,7 @@ class FortressApp(App[None]):
         asked = self._write(Line("command", f"> {command}"))
         turn = self.game.play(command)
         self._recent.extend(turn.events)
-        self._tell(turn)
+        self._tell(turn, command)
         self.speaker.play(cues_for(self.skin, turn.events))
         if any(e.type == EPISODE_STARTED for e in turn.events):
             self._present(turn)
@@ -311,13 +312,20 @@ class FortressApp(App[None]):
             event.input.disabled = True
         self._read_from(asked)
 
-    def _tell(self, turn: Turn) -> None:
-        self.scene = look(self.game, self.skin)
+    def _tell(self, turn: Turn, command: str = "") -> None:
+        self._told.hear(self.game, [command, *(line.text for line in turn.lines)])
+        self.scene = look(
+            self.game, self.skin, told=self._told if self.skin.reveal == "told" else None
+        )
+        around = look(self.game, self.skin.model_copy(update={"exits": "all"}))
+        names = (*around.things, *around.carried, *(way.name for way in around.exits))
         for line in turn.lines:
             if self.skin.introduction and line.kind == EPISODE_STARTED:
                 line = Line(line.kind, line.text.strip().rpartition("\n\n")[2])
+            line = Line(line.kind, listed(line.text, names, self.skin.item))
             self._write(line, self.skin.typed)
-        self._refresh_panels(self.scene)
+        if not self._untyped:  # else, once it is typed
+            self._refresh_panels(self.scene)
 
     def _write(self, line: Line, typed: bool = False) -> Static:
         """Add a text to the story, at once or to be *typed*."""
@@ -360,11 +368,15 @@ class FortressApp(App[None]):
             shown.update(text)
             self._untyped.popleft()
             self._letters = 0
+            if not self._untyped and self.scene is not None:
+                self._refresh_panels(self.scene)
 
     def _type_all(self) -> None:
         """Show at once whatever was still to be typed."""
         for shown, text in self._untyped:
             shown.update(text)
+        if self._untyped and self.scene is not None:
+            self._refresh_panels(self.scene)
         self._untyped.clear()
         self._letters = 0
 
@@ -403,14 +415,16 @@ class FortressApp(App[None]):
             "   ",
             "   ".join(f"{label}: {value}" for label, value in counters),
         ))
+        # A panel with nothing told says nothing: there may well be something.
+        none = words["nothing"] if self.skin.reveal == "all" else ""
         texts = {
-            "place": _capital(scene.place or words["dark"]),
-            "things": "\n".join(scene.things) or words["nothing"],
+            "place": _capital(words["dark"] if scene.place is None else scene.place),
+            "things": "\n".join(scene.things) or none,
             "carried": "\n".join(scene.carried) or words["nothing"],
             "exits": "\n".join(
                 f"{way.name} → {way.leads_to or words['unknown']}"
                 for way in scene.exits
-            ) or words["nothing"],
+            ) or none,
             "map": "\n".join(scene.map),
         }
         for name in self.skin.panels:
@@ -484,6 +498,7 @@ class FortressApp(App[None]):
         self.game = self._start()
         self._recent.clear()
         self._type_all()
+        self._told = Told()
         self.query_one("#story").remove_children()
         self._begin()
 

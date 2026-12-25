@@ -51,6 +51,8 @@ styles:                     # any event of the engine, plus `command` and `headi
 labels: {carried: Belongings}
 side: right                 # or left
 panels: [place, things, carried, exits, map]   # which ones, in this order
+reveal: told                # panels name only what the texts told there; or `all`
+item: "  - "                # goes before each name in the lists of the story
 exits: visited              # only the ways already walked; `all` shows every one
 hidden: [some_thing_id]     # never named in the panels
 counters: {Score: score}    # flags of the world, in the top bar
@@ -115,7 +117,7 @@ panels, map  the terminal  cues → notes → speakers
 | Module | |
 |---|---|
 | `game.py` | The only one that builds and drives the engine, through its public API: `build_session` and `execute_turn` |
-| `scene.py` | What the panels show, computed from the state after each turn (`perceive`, `get_visible_edges`). Nothing is remembered, so undoing and loading just work |
+| `scene.py` | What the panels show, computed from the state after each turn (`perceive`, `get_visible_edges`). Nothing of the game is remembered, so undoing and loading just work; only which names the player has read |
 | `skin.py` | Reads and checks skins |
 | `sound.py` | Which sounds, their waves, and playing them |
 | `reading.py` | Long texts cut into pages |
