@@ -225,6 +225,8 @@ class FortressApp(App[None]):
         self._history = History()
         self._openings = openings(self.game.vocabulary)
         self._recent: deque[EngineEvent] = deque(maxlen=KEPT_EVENTS)
+        self._untyped: deque[tuple[Static, Text]] = deque()
+        self._letters = 0  # already typed of the first of them
         # Shown at the foot, so they speak the language of the world.
         for key, action, label in (
             ("f1", "help", "key_help"),
@@ -268,6 +270,8 @@ class FortressApp(App[None]):
         for name in self.skin.panels:
             self.query_one(f"#panel-{name}").border_title = self.words[name]
         self.query_one("#debug").display = False
+        if self.skin.typed:
+            self.set_interval(TYPING_PACE, self._type)
         self._begin()
 
     def on_resize(self, event: events.Resize) -> None:
@@ -291,6 +295,7 @@ class FortressApp(App[None]):
         """Play the command typed."""
         command = event.value.strip()
         event.input.clear()
+        self._type_all()
         if not command:
             return
         self._history.add(command)
@@ -302,7 +307,7 @@ class FortressApp(App[None]):
         if any(e.type == EPISODE_STARTED for e in turn.events):
             self._present(turn)
         if self.game.is_over:
-            self._write(Line("system_message", self.words["over"]))
+            self._write(Line("system_message", self.words["over"]), self.skin.typed)
             event.input.disabled = True
         self._read_from(asked)
 
@@ -311,11 +316,11 @@ class FortressApp(App[None]):
         for line in turn.lines:
             if self.skin.introduction and line.kind == EPISODE_STARTED:
                 line = Line(line.kind, line.text.strip().rpartition("\n\n")[2])
-            self._write(line)
+            self._write(line, self.skin.typed)
         self._refresh_panels(self.scene)
 
-    def _write(self, line: Line) -> Static:
-        """Add a text to the story."""
+    def _write(self, line: Line, typed: bool = False) -> Static:
+        """Add a text to the story, at once or to be *typed*."""
         story = self.query_one("#story", VerticalScroll)
         text = Text(
             line.text.strip("\n"), style=Style.parse(self.skin.style_of(line.kind))
@@ -323,11 +328,45 @@ class FortressApp(App[None]):
         first = line.text.strip("\n").partition("\n")[0]
         if self.scene is not None and first == self.scene.place:
             text.stylize(Style.parse(self.skin.style_of("heading")), 0, len(first))
-        shown = Static(text, classes="line")
+        shown = Static(self._hide(text, 0) if typed else text, classes="line")
+        if typed:
+            self._untyped.append((shown, text))
         story.mount(shown)
         for old in list(story.children)[:-KEPT_TEXTS]:
             old.remove()
         return shown
+
+    def _hide(self, text: Text, letters: int) -> Text:
+        """Leave in sight only the first *letters*.
+
+        The rest keeps its place, so no word jumps and nothing has to scroll.
+        """
+        ground = self.theme_variables["background"]
+        text = text.copy()
+        text.stylize(Style(
+            color=ground, bgcolor=ground, reverse=False, underline=False, strike=False
+        ), letters)
+        return text
+
+    def _type(self) -> None:
+        """Type a little more of the story, once nothing covers it."""
+        if not self._untyped or len(self.screen_stack) > 1:
+            return
+        shown, text = self._untyped[0]
+        self._letters += TYPED_AT_ONCE
+        if self._letters < len(text):
+            shown.update(self._hide(text, self._letters))
+        else:
+            shown.update(text)
+            self._untyped.popleft()
+            self._letters = 0
+
+    def _type_all(self) -> None:
+        """Show at once whatever was still to be typed."""
+        for shown, text in self._untyped:
+            shown.update(text)
+        self._untyped.clear()
+        self._letters = 0
 
     def _read_from(self, line: Static) -> None:
         """Leave the end in sight, or *line* on top if what follows is longer."""
@@ -407,6 +446,7 @@ class FortressApp(App[None]):
         """Tell the words of the world; no turn goes by."""
         if len(self.screen_stack) > 1:
             return  # something goes before the game
+        self._type_all()
         self._read_from(self._write(Line(
             "system_message",
             self.words["help"].replace("{words}", ", ".join(self._openings)),
@@ -424,6 +464,7 @@ class FortressApp(App[None]):
 
     def action_theme(self) -> None:
         """Go to the next theme: that of the game, a dark and a light one."""
+        self._type_all()  # what is hidden has the colour of the old one
         self.theme = THEMES[(THEMES.index(self.theme) + 1) % len(THEMES)]
 
     def action_sound(self) -> None:
@@ -442,6 +483,7 @@ class FortressApp(App[None]):
         self.speaker.hush()
         self.game = self._start()
         self._recent.clear()
+        self._type_all()
         self.query_one("#story").remove_children()
         self._begin()
 
