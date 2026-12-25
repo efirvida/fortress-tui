@@ -55,6 +55,7 @@ exits: visited              # only the ways already walked; `all` shows every on
 hidden: [some_thing_id]     # never named in the panels
 counters: {Score: score}    # flags of the world, in the top bar
 compass: {fore: [0, -1]}    # where other passage names point to, for the map
+introduction: true          # the opening text on a screen of its own, before playing
 titles:                     # pages before each episode
   episode-01:
     - {text: "MY GAME", style: "bold red", play: thunder, seconds: 2}

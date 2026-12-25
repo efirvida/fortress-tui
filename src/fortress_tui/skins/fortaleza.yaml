@@ -13,6 +13,8 @@ styles:
   game_over: "bold red"
 labels:
   carried: Pertenencias
+# La carta tenía su propia pantalla; la partida empezaba con el saludo.
+introduction: true
 titles:
   episode-01:
     - {text: "Merchise Software", style: "bright_white", seconds: 1.6}

@@ -157,6 +157,9 @@ class Skin(_Strict):
     compass: dict[str, tuple[int, int]] = {}
     #: Pages before each episode, by its id.
     titles: dict[str, list[Page]] = {}
+    #: Whether what an episode tells when it starts has a screen of its own;
+    #: then the story begins with its last paragraph.
+    introduction: bool = False
     sounds: dict[str, list[Step]] = {}
     cues: list[Cue] = []
 
