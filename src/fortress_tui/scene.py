@@ -10,6 +10,7 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from fortress_engine.engine.graph import DualGraphEngine
@@ -44,6 +45,7 @@ class Scene:
     counters: tuple[tuple[str, str], ...]
     turn: int
     map: tuple[str, ...]
+    picture: Path | None = None
 
 
 def _plain(text: str) -> str:
@@ -160,7 +162,12 @@ def look(
                 exits[name] = leads_to if known(leads_to, edge.to_anchor) else None
             elif skin.exits == "all":
                 exits.setdefault(name, None)
+    seen = {t.entity_id for t in view.around}
+    drawings = skin.pictures.get(game.episode_id, {}).get(here or "", [])
     return Scene(
+        picture=None if here is None or state.is_dark(here) else next(
+            (d.file for d in drawings if d.seen is None or d.seen in seen), None
+        ),
         place=None if place is None else place.name if known(place.name) else "",
         things=tuple(
             t.name for t in view.around

@@ -7,6 +7,7 @@ import sys
 from collections import deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from rich.style import Style
 from rich.text import Text
@@ -19,10 +20,14 @@ from textual.containers import (
     Vertical,
     VerticalScroll,
 )
+from textual.geometry import Region
 from textual.screen import ModalScreen
+from textual.strip import Strip
 from textual.suggester import Suggester
 from textual.theme import Theme
-from textual.widgets import Footer, Input, Static
+from textual.widget import Widget
+from textual.widgets import Footer, Input, OptionList, Static
+from textual.widgets.option_list import Option
 
 from fortress_engine.events.event_types import (
     EPISODE_STARTED,
@@ -32,9 +37,10 @@ from fortress_engine.events.event_types import (
 )
 
 from fortress_tui.atlas import Atlas, draw
-from fortress_tui.game import Game, GameError, Line, Turn
+from fortress_tui.game import Game, GameError, Line, Saved, Turn
 from fortress_tui.i18n import labels
 from fortress_tui.notes import keep, notes_of, recall
+from fortress_tui.pictures import WAYS, Backdrop, Way, way_to_draw
 from fortress_tui.reading import pages, same_place, torn
 from fortress_tui.scene import Scene, Told, look, parts, same
 from fortress_tui.skin import Page, Skin, SkinError, load_skin
@@ -56,6 +62,8 @@ ROOMY = 112
 #: Columns of a page to read, seconds between strokes, and letters in each.
 PAPER = 80
 TYPING_PACE = 1 / 30
+#: Seconds each frame of a picture is seen.
+PICTURE_PACE = 0.16
 TYPED_AT_ONCE = 4
 #: The theme of the game, enriched and original.
 OWN_THEMES = ("game", "game-original")
@@ -148,6 +156,36 @@ class Title(ModalScreen[None]):
             self.set_timer(page.seconds, lambda: self._turn(number + 1))
 
 
+class Story(VerticalScroll):
+    """The texts told, over the picture of the place."""
+
+    def __init__(self, backdrop: Backdrop) -> None:
+        super().__init__(id="story", can_focus=False)
+        self._backdrop = backdrop
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        lines = super().render_lines(crop)
+        # The texts, one after another and as wide as this, cover all but the end.
+        told = self.children[-1].region.bottom if self.children else 0
+        bare = max(0, min(told - self.region.y - crop.y, len(lines)))
+        rest = Region(crop.x, crop.y + bare, crop.width, crop.height - bare)
+        return lines[:bare] + self.illustrate(self, rest, lines[bare:])
+
+    def illustrate(self, widget: Widget, crop: Region, lines: list[Strip]) -> list[Strip]:
+        """Put the picture behind the *lines* of a *widget* in this window."""
+        window = self.scrollable_content_region
+        self._backdrop.fit(window.size, self.background_colors[1].rgb)
+        # Nothing may be over a row of sixels: neither a screen nor a notice.
+        alone = self.screen.is_active and not self.screen.query("Toast")
+        if not self.screen.is_active:
+            self._backdrop.begin_again()
+        start = widget.region.offset + crop.offset - window.offset
+        return [
+            self._backdrop.behind(line, start + (0, number), window.offset, alone)
+            for number, line in enumerate(lines)
+        ]
+
+
 class Paragraph(Static):
     """A text of the story that knows what it says, to be dressed again."""
 
@@ -157,6 +195,11 @@ class Paragraph(Static):
         self.ways = [way.name for way in around.exits]
         self.names = [*around.things, *around.carried, *self.ways]
         self.place = place
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        lines = super().render_lines(crop)
+        story = self.parent
+        return story.illustrate(self, crop, lines) if isinstance(story, Story) else lines
 
     def dress(self, skin: Skin) -> Text:
         """Return the text as *skin* shows it."""
@@ -301,6 +344,44 @@ class Help(ModalScreen[None]):
         self.dismiss()
 
 
+class Saves(ModalScreen[str | None]):
+    """The games kept, to go on with one; gives its slot, or nothing to start."""
+
+    BINDINGS = [Binding("escape", "start", show=False)]
+
+    def __init__(self, saved: list[Saved], words: dict[str, str]) -> None:
+        super().__init__()
+        self._saved = saved
+        self._words = words
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="floating", can_focus=False) as window:
+            window.border_title = self._words["saves"]
+            window.border_subtitle = self._words["choosing"]
+            yield OptionList(
+                *(
+                    Option(Text(self._told(save)), save.slot, disabled=not save.loadable)
+                    for save in self._saved
+                ),
+                Option(Text(self._words["start"])),
+            )
+
+    def _told(self, save: Saved) -> str:
+        said = self._words["saved"].format(
+            episode=save.episode, turn=save.turn, slot=save.slot,
+            when=save.when.strftime("%Y-%m-%d %H:%M"),
+        )
+        return said if save.loadable else self._words["outdated"].format(saved=said)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        self.dismiss(event.option_id)
+
+    def action_start(self) -> None:
+        """Leave the games kept where they are."""
+        self.dismiss(None)
+
+
 class Map(ModalScreen[None]):
     """The places known so far, to walk over with the arrows."""
 
@@ -369,6 +450,7 @@ class FortressApp(App[None]):
         game: Game | None = None,
         notes: Path | None = None,
         original: bool = False,
+        pictures: Way = "blocks",
     ) -> None:
         self._start = start
         self.game = game or start()
@@ -381,8 +463,12 @@ class FortressApp(App[None]):
         self.scene: Scene | None = None
         self._told = Told()
         self._notes = notes
+        self.backdrop = Backdrop(pictures)
+        self._way_told = pictures in ("sixel", "tgp")  # nothing to warn about
+        self._pictured = True
         self._titles = titles
         self._credits = self.game.credits  # told once
+        self._offered = False  # the games kept, once too
         self._history = History()
         self._openings = openings(self.game.vocabulary)
         self._recent: deque[EngineEvent] = deque(maxlen=KEPT_EVENTS)
@@ -400,6 +486,7 @@ class FortressApp(App[None]):
             ("f5", "sound", "key_sound"),
             ("f6", "map", "map"),
             ("f7", "mode", "key_mode"),
+            ("f8", "pictures", "key_pictures"),
             ("ctrl+n", "new_game", "key_new"),
         ):
             self._bindings.key_to_bindings.pop(key, None)  # Textual has its own
@@ -414,7 +501,7 @@ class FortressApp(App[None]):
             *(Static(id=f"panel-{name}", classes="panel") for name in rich.panels),
             id="side",
         )
-        middle = [VerticalScroll(id="story", can_focus=False), side]
+        middle = [Story(self.backdrop), side]
         yield Static(id="top")
         yield Static(id="bar")
         yield Horizontal(
@@ -451,14 +538,30 @@ class FortressApp(App[None]):
         self.query_one("#debug").display = False
         if self._skins[0].typed or self._skins[1].typed:
             self.set_interval(TYPING_PACE, self._type)
+        self.set_interval(PICTURE_PACE, self._move_picture)
         self._begin()
 
     def on_resize(self, event: events.Resize) -> None:
         """Make room for the text in a narrow terminal."""
+        self.backdrop.begin_again()
         self._make_room(event.size.width)
 
     def _make_room(self, width: int) -> None:
         self.query_one("#side").display = bool(self.skin.panels) and width >= ROOMY
+
+    def _show_picture(self) -> None:
+        """Put the place behind the story."""
+        path = self.scene.picture if self.scene is not None and self._pictured else None
+        if path is not None and not self._way_told:
+            self._way_told = True
+            self.notify(self.words[f"pictures_{self.backdrop.way}"], timeout=10)
+        self.backdrop.show(None if self.backdrop.way == "none" else path)
+        self.query_one(Story).refresh()
+
+    def _move_picture(self) -> None:
+        """Go to the next frame of the picture, if it is in sight."""
+        if len(self.screen_stack) == 1 and self.backdrop.turn():
+            self.query_one(Story).refresh()
 
     @property
     def _own_theme(self) -> str:
@@ -492,16 +595,44 @@ class FortressApp(App[None]):
         if self._credits:
             self.push_screen(
                 Reader(self.words["credits"], self._credits, self.words["reading"], typed=False),
-                lambda _: self._present(opening),
+                lambda _: self._offer(),
             )
             self._credits = ""
         else:
-            self._present(opening)
+            self._offer()
+
+    def _offer(self) -> None:
+        """Let a game kept go on, when the program starts and there is any."""
+        saved = [] if self._offered else self.game.saved
+        self._offered = True
+        if saved:
+            self.push_screen(Saves(saved, self.words), self._start_or_go_on)
+        else:
+            self._present(self.game.opening)
+
+    def _start_or_go_on(self, slot: str | None) -> None:
+        if slot is None:
+            self._present(self.game.opening)
+            return
+        turn = self.game.load(slot)
+        loaded = any(event.type == GAME_LOADED for event in turn.events)
+        if loaded:  # the beginning is not part of it
+            self._type_all()
+            self._told = Told()
+            self.query_one("#story").remove_children()
+        self._follow(turn)
+        if not loaded:
+            self._present(self.game.opening)
 
     def _ask(self) -> None:
         self.query_one(CommandInput).placeholder = (
             (self.game.question or self.words["question"]) if self.skin.extras else ""
         )
+
+    def push_screen(self, *args: Any, **options: Any) -> Any:
+        """Go to another screen, which is drawn over the picture."""
+        self.backdrop.begin_again()
+        return super().push_screen(*args, **options)
 
     # -- What happens -------------------------------------------------------
 
@@ -552,6 +683,7 @@ class FortressApp(App[None]):
         self.scene = look(
             self.game, self.skin, told=self._told if self.skin.reveal == "told" else None
         )
+        self._show_picture()
 
     def _show_scene(self) -> None:
         if not self._untyped and self.scene is not None:  # else, once it is typed
@@ -589,12 +721,13 @@ class FortressApp(App[None]):
         """Type a little more of the story, once nothing covers it."""
         if not self._untyped or len(self.screen_stack) > 1:
             return
+        # What is hidden takes its place already: nothing has to be laid out again.
         shown, text = self._untyped[0]
         self._letters += TYPED_AT_ONCE
         if self._letters < len(text):
-            shown.update(self._hide(text, self._letters))
+            shown.update(self._hide(text, self._letters), layout=False)
         else:
-            shown.update(text)
+            shown.update(text, layout=False)
             self._untyped.popleft()
             self._letters = 0
             self._show_scene()
@@ -602,7 +735,7 @@ class FortressApp(App[None]):
     def _type_all(self) -> None:
         """Show at once whatever was still to be typed."""
         for shown, text in self._untyped:
-            shown.update(text)
+            shown.update(text, layout=False)
         self._untyped.clear()
         self._letters = 0
         self._show_scene()
@@ -705,6 +838,23 @@ class FortressApp(App[None]):
         side = self.query_one("#side")
         side.display = not side.display and bool(self.skin.panels)
 
+    def action_pictures(self) -> None:
+        """Go from still pictures to moving ones, to none, and back."""
+        picture = self.backdrop
+        if picture.way == "none":
+            self.notify(self.words["pictures_none"])
+            return
+        if self._pictured and picture.can_move and not picture.moving:
+            picture.moving = True
+        else:
+            self._pictured = not self._pictured
+            picture.moving = False
+        self._show_picture()
+        self.notify(self.words[
+            "pictures_off" if not self._pictured
+            else "pictures_moving" if picture.moving else "pictures_still"
+        ])
+
     def action_map(self) -> None:
         """Show the places known so far."""
         if len(self.screen_stack) > 1 or not self.skin.extras:
@@ -779,6 +929,7 @@ class FortressApp(App[None]):
         self._begin()
 
     def on_unmount(self) -> None:
+        self.backdrop.forget()
         self.speaker.close()
 
 
@@ -797,7 +948,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
         prog="fortress-tui", description="Play a world of fortress-engine."
     )
     parser.add_argument("world", help="folder of the world")
-    parser.add_argument("--skin", help="YAML file with the look of the game")
+    parser.add_argument("--skin", help="YAML file with the look of the game (default: tui/skin.yaml in its folder)")
     parser.add_argument("--saves", type=Path, help="where games are saved")
     parser.add_argument("--seed", type=int, help="repeat the luck of a game")
     parser.add_argument("--mute", action="store_true", help="play no sounds")
@@ -806,6 +957,10 @@ def main(arguments: Sequence[str] | None = None) -> None:
     )
     parser.add_argument(
         "--original", action="store_true", help="show the game as when published"
+    )
+    parser.add_argument(
+        "--pictures", choices=("auto", *WAYS), default="auto",
+        help="how to draw the places (default: as well as the terminal can)",
     )
     args = parser.parse_args(arguments)
 
@@ -817,7 +972,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     print(f"{args.world}…", file=sys.stderr)  # a large world takes seconds
     try:
         game = start()
-        skin = load_skin(game.world_id, args.skin)
+        skin = load_skin(game.world_id, args.skin, args.world)
     except (GameError, SkinError) as exc:
         raise SystemExit(f"fortress-tui: {exc}") from exc
     FortressApp(
@@ -828,4 +983,5 @@ def main(arguments: Sequence[str] | None = None) -> None:
         game=game,
         notes=notes_of(saves),
         original=args.original,
+        pictures=way_to_draw() if args.pictures == "auto" else args.pictures,
     ).run()

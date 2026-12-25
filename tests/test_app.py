@@ -1,18 +1,23 @@
 """The application, played with the keyboard as a person would."""
 
 import asyncio
+import re
 import runpy
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from textual import events
 from textual.containers import ScrollableContainer, VerticalScroll
-from textual.widgets import Static
+from textual.widgets import OptionList, Static
+
+from fortress_engine.engine.state import WorldState
 
 from fortress_tui import app as module
-from fortress_tui.app import FortressApp, Help, Map, Reader, Title, main, saves_of
-from fortress_tui.game import Game, Line, Turn
+from fortress_tui.app import FortressApp, Help, Map, Reader, Saves, Title, main, saves_of
+from fortress_tui.game import Game, Line, Saved, Turn
 from fortress_tui.skin import Skin, load_skin
 from tests.conftest import DEMO, WALK
 
@@ -34,6 +39,12 @@ def run(steps, skin=None, size=ROOMY, **options):
             await steps(app, pilot)
 
     asyncio.run(session())
+
+
+@pytest.fixture(autouse=True)
+def pictures_by_hand(monkeypatch):
+    """Pictures move only when a test says so."""
+    monkeypatch.setattr(module, "PICTURE_PACE", 3600)
 
 
 async def order(app, pilot, *orders):
@@ -722,14 +733,16 @@ def test_the_command_line(monkeypatch, tmp_path, capsys):
     seen = []
     monkeypatch.setattr(FortressApp, "run", lambda self: seen.append(self))
     monkeypatch.setattr(module, "find_player", lambda: ["play"])
+    monkeypatch.setattr(module, "way_to_draw", lambda: "tgp")
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     main([str(DEMO)])
-    main([str(DEMO), "--mute", "--no-titles", "--seed", "3",
+    main([str(DEMO), "--mute", "--no-titles", "--seed", "3", "--pictures", "none",
           "--saves", str(tmp_path / "x.db")])
     assert [a.speaker.can_play for a in seen] == [True, False]
     assert [a._titles for a in seen] == [True, False]
     assert seen[0].skin == load_skin("demo_5rooms")
     assert seen[1].game.session.state.chance == "3"
+    assert [a.backdrop.way for a in seen] == ["tgp", "none"]
     assert saves_of("demo-5rooms") == tmp_path / ".local/share/fortress-tui/demo-5rooms.db"
     assert saves_of("demo-5rooms").parent.is_dir()
     with pytest.raises(SystemExit, match=r"^fortress-tui: world\.yaml not found at "):
@@ -774,3 +787,225 @@ def test_the_keys_that_save_and_load(tmp_path):
         assert isinstance(app.screen, Map)
 
     run(steps, start=start, notes=tmp_path / "notes.json")
+
+
+@pytest.fixture
+def kept(tmp_path):
+    """Start a game when two of it are kept, the last one in slot 2."""
+    path = tmp_path / "saves.db"
+    game = Game(DEMO, seed=1, saves=path)
+    game.play("guardar 1")
+    for command in WALK[:2]:
+        game.play(command)
+    game.play("guardar 2")
+    return lambda: Game(DEMO, seed=1, saves=path)
+
+
+def offered(app):
+    choices = app.screen.query_one(OptionList)
+    return [str(choices.get_option_at_index(n).prompt) for n in range(choices.option_count)]
+
+
+def test_a_game_kept_is_offered_before_starting(kept):
+    async def steps(app, pilot):
+        assert isinstance(app.screen, Saves)
+        window = app.screen.query_one("#floating")
+        assert window.border_title == "Partidas guardadas"
+        assert window.border_subtitle == "↑ ↓ Intro: elegir  ·  Esc: empezar"
+        last, first, start = offered(app)
+        when = r"\d{4}-\d\d-\d\d \d\d:\d\d"
+        name = re.escape(app.game.saved[0].episode)
+        assert re.fullmatch(rf"{name}  ·  turno 2  ·  {when}  ·  ranura 2", last)
+        assert re.fullmatch(rf"{name}  ·  turno 0  ·  {when}  ·  ranura 1", first)
+        assert start == "Empezar desde el principio"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(app.screen_stack) == 1  # neither title nor introduction
+        assert story(app) == ["Partida cargada de la ranura 2.", "Entras en Pasillo."]
+        assert text(app, "#panel-place") == "Pasillo"
+        assert app.query_one("#command").has_focus
+        app.action_new_game()  # that is not asked again
+        await pilot.pause()
+        assert isinstance(app.screen, Title)
+        assert text(app, "#panel-place") == "Celda"
+
+    run(steps, TITLES, titles=True, start=kept)
+
+
+@pytest.mark.parametrize("keys", [["escape"], ["up", "enter"]])
+def test_a_game_kept_may_be_left_there(kept, keys):
+    async def steps(app, pilot):
+        await pilot.press(*keys)
+        await pilot.pause()
+        assert isinstance(app.screen, Title)
+        assert text(app, "#panel-place") == "Celda"
+        assert [save.slot for save in app.game.saved] == ["2", "1"]
+
+    run(steps, TITLES, titles=True, start=kept)
+
+
+def test_a_game_kept_that_does_not_open_leaves_the_beginning(kept, monkeypatch):
+    async def steps(app, pilot):
+        before = story(app)
+        monkeypatch.setattr(app.game.session.orchestrator._save_system, "load",
+                            lambda slot, state: None)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, Title)
+        assert story(app)[:-1] == before
+        assert story(app)[-1] == "No hay partida guardada en la ranura 2."
+
+    run(steps, TITLES, titles=True, start=kept)
+
+
+def test_a_game_of_another_version_is_told_but_cannot_be_chosen(kept, monkeypatch):
+    old = Saved("2", "Uno", 7, datetime(2026, 1, 2, 3, 4), False)
+    monkeypatch.setattr(Game, "saved", [old])
+
+    async def steps(app, pilot):
+        assert offered(app) == [
+            "Uno  ·  turno 7  ·  2026-01-02 03:04  ·  ranura 2"
+            "  (de otra versión, no puede seguir)",
+            "Empezar desde el principio",
+        ]
+        await pilot.press("enter")  # the only one that can be
+        await pilot.pause()
+        assert len(app.screen_stack) == 1
+        assert text(app, "#panel-place") == "Celda"
+
+    run(steps, start=kept)
+
+
+@pytest.fixture
+def illustrated(tmp_path):
+    """The cell has a picture with its key and another without it."""
+    for name in ("with", "without"):
+        Image.new("RGB", (40, 20)).save(tmp_path / f"{name}.png")
+    return Skin(pictures={"episode-01": {"celda": [
+        {"file": tmp_path / "with.png", "seen": "llave"},
+        {"file": tmp_path / "without.png"},
+    ]}})
+
+
+def shown(app):
+    return app.backdrop.path.stem if app.backdrop.path else None
+
+
+def notices(app):
+    return [notice.message for notice in app._notifications]
+
+
+def test_the_picture_follows_what_there_is(illustrated):
+    async def steps(app, pilot):
+        assert shown(app) == "with"  # from the moment of entering
+        assert notices(app) == [app.words["pictures_blocks"]]
+        await order(app, pilot, "tomar llave")
+        assert shown(app) == "without"
+        await order(app, pilot, "norte")
+        assert shown(app) is None  # nobody drew it
+        await order(app, pilot, "sur")
+        assert shown(app) == "without"
+        assert len(notices(app)) == 1  # said once
+        await pilot.press("f7")
+        await pilot.pause()
+        assert shown(app) is None
+        await pilot.press("f7")
+        await pilot.pause()
+        assert shown(app) == "without"
+
+    run(steps, illustrated)
+
+
+def test_nothing_is_seen_in_the_dark(illustrated, monkeypatch):
+    monkeypatch.setattr(WorldState, "is_dark", lambda state, place: True)
+
+    async def steps(app, pilot):
+        assert shown(app) is None
+
+    run(steps, illustrated)
+
+
+def test_pictures_stop_and_go_away_with_a_key(illustrated):
+    async def steps(app, pilot):
+        for state in ((True, "with"), (False, None), (False, "with")):
+            await pilot.press("f8")
+            await pilot.pause()
+            assert (app.backdrop.moving, shown(app)) == state
+        assert notices(app) == [
+            app.words["pictures_blocks"],
+            "Imágenes con movimiento", "Sin imágenes", "Imágenes quietas",
+        ]
+
+    run(steps, illustrated)
+
+
+def test_sixels_have_no_movement_to_choose(illustrated):
+    async def steps(app, pilot):
+        for name in (None, "with"):
+            await pilot.press("f8")
+            await pilot.pause()
+            assert (app.backdrop.moving, shown(app)) == (False, name)
+        assert notices(app) == ["Sin imágenes", "Imágenes quietas"]
+
+    run(steps, illustrated, pictures="sixel")
+
+
+def test_sixels_are_sent_whole_after_another_screen(illustrated):
+    """The other screen was drawn over them."""
+    async def steps(app, pilot):
+        app.clear_notifications()
+        await pilot.pause()
+        app.refresh(layout=True)
+        await pilot.pause()
+        assert app.backdrop._sent
+        await pilot.press("f1")
+        await pilot.pause()
+        assert not app.backdrop._sent
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.backdrop._sent
+
+    run(steps, illustrated, pictures="sixel")
+
+
+def test_the_picture_fills_the_window_behind_the_texts(illustrated):
+    """Every cell of the window has it, also around and between the texts."""
+    async def steps(app, pilot):
+        await order(app, pilot, "mirar")
+        window = app.query_one("#story").region
+        assert window.width == 120 - 32
+        plain = app.query_one("#story").background_colors[1].rich_color
+        lines = app.screen._compositor.render_strips()
+        for y in range(window.y, window.y + 20):
+            row = lines[y].crop(0, window.width)
+            assert row.cell_length == window.width
+            grounds = {segment.style.bgcolor for segment in row}
+            assert plain not in grounds and None not in grounds, y
+        assert "".join(s.text for s in lines[window.y]).startswith("▀La fuga▀")
+
+    run(steps, illustrated)
+
+
+def test_the_picture_moves_only_in_sight(illustrated):
+    async def steps(app, pilot):
+        turned = []
+        app.backdrop.turn = lambda: turned.append(1) or len(turned) == 1
+        app._move_picture()
+        app._move_picture()
+        assert len(turned) == 2
+        await pilot.press("f1")
+        await pilot.pause()
+        app._move_picture()
+        assert len(turned) == 2
+
+    run(steps, illustrated)
+
+
+def test_a_terminal_without_colours_says_so_instead(illustrated):
+    async def steps(app, pilot):
+        assert shown(app) is None
+        await pilot.press("f8")
+        await pilot.pause()
+        assert notices(app) == ["Esta terminal tiene muy pocos colores para mostrar imágenes."] * 2
+
+    run(steps, illustrated, pictures="none")
