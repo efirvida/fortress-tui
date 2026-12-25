@@ -43,7 +43,7 @@ from fortress_tui.game import Game, GameError, Line, Saved, Turn
 from fortress_tui.i18n import labels
 from fortress_tui.library import LibraryError, find
 from fortress_tui.notes import keep, notes_of, recall
-from fortress_tui.pictures import WAYS, Backdrop, Way, way_to_draw
+from fortress_tui.pictures import WAYS, Backdrop, Way, way_to_draw, readable
 from fortress_tui.reading import pages, same_place, torn
 from fortress_tui.scene import Exit, Scene, Told, look, parts, same
 from fortress_tui.skin import Page, Skin, SkinError, load_skin
@@ -213,7 +213,12 @@ class Paragraph(Static):
     def render_lines(self, crop: Region) -> list[Strip]:
         lines = super().render_lines(crop)
         story = self.parent
-        return story.illustrate(self, crop, lines) if isinstance(story, Story) else lines
+        if not isinstance(story, Story):
+            return lines
+        lines = story.illustrate(self, crop, lines)
+        # Letters over a picture are legible already; paper has its own colours.
+        bare = self.app.backdrop.path is None and self.app.skin.extras
+        return [readable(line) for line in lines] if bare else lines
 
     def dress(self, skin: Skin) -> Text:
         """Return the text as *skin* shows it."""

@@ -12,7 +12,7 @@ from textual_image import renderable
 from textual_image.renderable import tgp
 
 from fortress_tui import pictures as module
-from fortress_tui.pictures import Backdrop, lay, legible, way_to_draw
+from fortress_tui.pictures import Backdrop, lay, legible, readable, way_to_draw
 
 RED, BLUE, BLACK = (255, 0, 0), (0, 0, 255), (0, 0, 0)
 CELLS = Size(20, 4)
@@ -217,6 +217,19 @@ def test_letters_that_can_be_read_keep_their_colour(film):
     made = backdrop("blocks", film)
     red = list(behind(made, line("go", style=dull)))[0].style
     assert red.color.triplet == legible((244, 0, 95), tuple(red.bgcolor.triplet)) != (244, 0, 95)
+
+
+def test_a_line_without_picture_is_made_readable_too():
+    yellow = Style(color="#ffff55", bgcolor="#e0e0e0", bold=True)
+    hidden = Style(color="#e0e0e0", bgcolor="#e0e0e0")
+    plain = Style(color="#ffff55")
+    strip = Strip([Segment("go", yellow), Segment("on", hidden), Segment("up", plain),
+                   Segment("!", None)], 7)
+    drawn = readable(strip)
+    first, *rest = drawn
+    assert rest == list(strip)[1:] and drawn.cell_length == 7
+    assert first.style.color.triplet == legible((255, 255, 85), (224, 224, 224))
+    assert first.style.bold and first.style.bgcolor == yellow.bgcolor
 
 
 def test_a_line_is_drawn_again_only_if_it_changes(film):
