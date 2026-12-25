@@ -98,6 +98,16 @@ def _written(style: Style, back: RGB) -> Style:
     return style + _paint(legible(tuple(style.color.get_truecolor()), back), back)
 
 
+def readable(strip: Strip) -> Strip:
+    """Return a line whose letters can be read; what is hidden stays hidden."""
+    return Strip([
+        Segment(text, _written(style, tuple(style.bgcolor.get_truecolor())), control)
+        if style and style.bgcolor and style.color != style.bgcolor
+        else Segment(text, style, control)
+        for text, style, control in strip
+    ], strip.cell_length)
+
+
 def lay(frame: Image.Image, size: tuple[int, int], ground: RGB) -> Image.Image:
     """Return *frame* over a sheet of *size* pixels, veiled where the text goes.
 

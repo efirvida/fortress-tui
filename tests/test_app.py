@@ -19,6 +19,7 @@ from fortress_tui import app as module
 from fortress_tui.app import FortressApp, Help, Map, Paragraph, Reader, Saves, Title, main, saves_of
 from fortress_tui.game import Game, Line, Saved, Turn
 from fortress_tui.library import LibraryError
+from fortress_tui.pictures import _light
 from fortress_tui.skin import Skin, load_skin
 from tests.conftest import DEMO, WALK
 
@@ -1133,3 +1134,39 @@ def test_a_terminal_without_colours_says_so_instead(illustrated):
         assert notices(app) == ["Esta terminal tiene muy pocos colores para mostrar imágenes."] * 2
 
     run(steps, illustrated, pictures="none")
+
+
+def too_dim(app):
+    """The letters on the screen with less contrast than what can be read."""
+    dim = []
+    for strip in app.screen._compositor.render_strips():
+        for text, style, _ in strip:
+            if any(map(str.isalnum, text)) and style.color and style.bgcolor:
+                light, dark = sorted((
+                    _light(tuple(colour.get_truecolor())) + .05
+                    for colour in (style.color, style.bgcolor)
+                ), reverse=True)
+                if light / dark < 4.5:
+                    dim.append((text.strip(), round(light / dark, 1)))
+    return dim
+
+
+@pytest.mark.parametrize("primary", ["#aa0000", "#c8c8c8"])
+def test_every_text_can_be_read(primary):
+    """Also on bars darker, or lighter, than the text."""
+    async def steps(app, pilot):
+        await order(app, pilot, "mirar")
+        for _ in range(3):
+            assert (app.theme, too_dim(app)) == (app.theme, [])
+            await pilot.press("f4")
+            await pilot.pause()
+        for key, window in (("f1", "#floating"), ("f6", "#heading")):
+            await pilot.press(key)
+            await pilot.pause()
+            shown = app.screen.query_one(window)
+            behind = {text for text, _ in too_dim(app)}
+            assert not behind & {str(shown.border_subtitle), str(shown.render())}
+            await pilot.press("escape")
+            await pilot.pause()
+
+    run(steps, Skin(colors={"primary": primary, "background": "#0a0a0a"}))
