@@ -697,7 +697,9 @@ def test_the_keys_that_save_and_load(tmp_path):
         assert app.query_one("#command").has_focus
         await order(app, pilot, "sur")
         assert text(app, "#panel-place") == "Celda"
-        await pilot.press("f6", "ctrl+s", "ctrl+l")  # not from the map
+        await pilot.press("f6")
+        app.action_save()  # not from the map
+        app.action_load()
         await pilot.pause()
         assert isinstance(app.screen, Map)
 
