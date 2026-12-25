@@ -152,6 +152,7 @@ class FortressApp(App[None]):
         self._recent: deque[EngineEvent] = deque(maxlen=KEPT_EVENTS)
         # Shown at the foot, so they speak the language of the world.
         for key, action, label in (
+            ("f1", "help", "key_help"),
             ("f2", "panels", "key_panels"),
             ("f3", "debug", "key_debug"),
             ("f4", "theme", "key_theme"),
@@ -317,6 +318,15 @@ class FortressApp(App[None]):
             story.scroll_page_up(animate=False)
         else:
             story.scroll_page_down(animate=False)
+
+    def action_help(self) -> None:
+        """Tell the words of the world; no turn goes by."""
+        if isinstance(self.screen, Title):
+            return
+        self._read_from(self._write(Line(
+            "system_message",
+            self.words["help"].replace("{words}", ", ".join(self._openings)),
+        )))
 
     def action_panels(self) -> None:
         """Show or hide the side."""

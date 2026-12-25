@@ -34,6 +34,7 @@ fortress-tui ../fortaleza/worlds/zork
 |---|---|
 | `↑` `↓`, `Tab` | Earlier commands; finish the word being typed |
 | `PgUp` `PgDn` | Read back |
+| `F1` | The words this world understands |
 | `F2` `F3` `F4` `F5` | Panels, what the engine says, theme, sound |
 | `Ctrl+N` `Ctrl+Q` | New game, quit |
 

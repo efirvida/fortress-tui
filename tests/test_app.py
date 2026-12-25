@@ -192,6 +192,18 @@ def test_the_keys_while_typing():
     run(steps)
 
 
+def test_help_tells_the_words_and_takes_no_turn():
+    async def steps(app, pilot):
+        await pilot.press("f1")
+        await pilot.pause()
+        said = story(app)[-1]
+        assert said.startswith("Palabras que se entienden aquí: atravesar, cruzar, tomar, ")
+        assert said.endswith(", norte, sur, este, oeste.")
+        assert app.game.session.state.turn_number == 0
+
+    run(steps)
+
+
 def test_the_debug_panel_tells_what_the_engine_says():
     async def steps(app, pilot):
         debug = app.query_one("#debug")
@@ -254,6 +266,7 @@ def test_the_title_goes_on_with_a_key_and_by_itself():
     async def steps(app, pilot):
         assert isinstance(app.screen, Title)
         app.action_new_game()  # not while a title is on
+        app.action_help()
         assert isinstance(app.screen, Title)
         assert str(app.screen.query_one("#page").render()) == "One"
         assert str(app.screen.query_one("#hint").render()) == "Pulse una tecla"
