@@ -23,6 +23,7 @@ from fortress_engine.events.event_types import EPISODE_STARTED, EngineEvent
 
 from fortress_tui.game import Game, GameError, Line, Turn
 from fortress_tui.i18n import labels
+from fortress_tui.reading import pages, same_place
 from fortress_tui.scene import Scene, look
 from fortress_tui.skin import Page, Skin, SkinError, load_skin
 from fortress_tui.sound import Speaker, cues_for, find_player
@@ -33,6 +34,10 @@ KEPT_TEXTS = 400
 KEPT_EVENTS = 40
 #: Narrower than this, the panels would not leave 78 columns to the text.
 ROOMY = 112
+#: Columns of a page to read, seconds between strokes, and letters in each.
+PAPER = 80
+TYPING_PACE = 1 / 30
+TYPED_AT_ONCE = 4
 OWN_THEME = "game"
 THEMES = (OWN_THEME, "textual-dark", "textual-light")
 
@@ -124,33 +129,73 @@ class Title(ModalScreen[None]):
 
 
 class Reader(ModalScreen[None]):
-    """A long text on a screen of its own, read at one's pace."""
+    """A long text typed page by page, on a screen of its own.
 
-    BINDINGS = [
-        Binding("escape,enter,space", "dismiss", show=False),
-        Binding("up", "read('scroll_up')", show=False),
-        Binding("down", "read('scroll_down')", show=False),
-        Binding("pageup", "read('scroll_page_up')", show=False),
-        Binding("pagedown", "read('scroll_page_down')", show=False),
-        Binding("home", "read('scroll_home')", show=False),
-        Binding("end", "read('scroll_end')", show=False),
-    ]
+    A key finishes the page being typed, or turns it; Escape goes to the game.
+    """
 
     def __init__(self, heading: str, text: str, hint: str) -> None:
         super().__init__()
         self._heading = heading
         self._text = text
         self._hint = hint
+        self._pages: list[str] = []
+        self._page = 0
+        self._typed = 0
 
     def compose(self) -> ComposeResult:
         yield Static(self._heading, id="heading")
-        with VerticalScroll(id="text", can_focus=False):
-            yield Static(Text(self._text))
+        yield Static(id="text")
         yield Static(self._hint, id="reading")
 
-    def action_read(self, move: str) -> None:
-        """Move the text as *move* says."""
-        getattr(self.query_one("#text", VerticalScroll), move)(animate=False)
+    def on_mount(self) -> None:
+        self.set_interval(TYPING_PACE, self._type)
+
+    def on_resize(self, event: events.Resize) -> None:
+        # Besides the text there are the heading, a blank line and the keys.
+        found = pages(
+            self._text,
+            max(1, min(event.size.width, PAPER) - 1),
+            max(1, event.size.height - 3),
+        )
+        if found == self._pages:
+            return  # told again of the same size: go on typing
+        self._page = same_place(self._pages, self._page, found)
+        self._pages = found
+        if self._typed:
+            self._typed = len(found[self._page])
+        self._show()
+
+    def on_key(self, event: events.Key) -> None:
+        event.stop()
+        if event.key == "escape":
+            self.dismiss()
+        else:
+            self._go_on()
+
+    def on_click(self) -> None:
+        self._go_on()
+
+    def _type(self) -> None:
+        """Type a little more, once nothing covers this screen."""
+        if self.app.screen is self and self._typed < len(self._pages[self._page]):
+            self._typed += TYPED_AT_ONCE
+            self._show()
+
+    def _go_on(self) -> None:
+        if self._typed < len(self._pages[self._page]):
+            self._typed = len(self._pages[self._page])
+        elif self._page + 1 < len(self._pages):
+            self._page += 1
+            self._typed = 0
+        else:
+            self.dismiss()
+            return
+        self._show()
+
+    def _show(self) -> None:
+        typed = self._pages[self._page][:self._typed]
+        self.query_one("#text", Static).update(Text(typed))
 
 
 class FortressApp(App[None]):
@@ -299,9 +344,9 @@ class FortressApp(App[None]):
             self.push_screen(Reader(
                 self.words["introduction"], "\n\n".join(told), self.words["reading"]
             ))
-        pages = self.skin.titles.get(self.game.episode_id, [])
-        if self._titles and pages:
-            self.push_screen(Title(pages, self.speaker, self.words["any_key"]))
+        titles = self.skin.titles.get(self.game.episode_id, [])
+        if self._titles and titles:
+            self.push_screen(Title(titles, self.speaker, self.words["any_key"]))
 
     def _finish(self, typed: str) -> str | None:
         assert self.scene is not None  # nobody types before the game begins
