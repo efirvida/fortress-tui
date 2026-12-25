@@ -70,13 +70,21 @@ class Told:
             return
         self._names[game.episode_id, here, ""] = None
         said = _plain("\n".join(texts))
-        for name in (*scene.things, *(way.name for way in scene.exits)):
-            if re.search(rf"(?<!\w){re.escape(_plain(name))}(?!\w)", said):
-                self._names[game.episode_id, here, name] = None
+        found = {
+            name: match.start()
+            for name in (*scene.things, *(way.name for way in scene.exits))
+            if (match := re.search(rf"(?<!\w){re.escape(_plain(name))}(?!\w)", said))
+        }
+        for name in sorted(found, key=found.__getitem__):
+            self._names[game.episode_id, here, name] = None
 
     def knows(self, episode: str, place: str, name: str) -> bool:
         """Tell whether *name* has been told in *place*."""
         return (episode, place, name) in self._names
+
+    def order(self, episode: str, place: str) -> list[str]:
+        """Return the names told in *place*, as they were told."""
+        return [name for ep, at, name in self._names if (ep, at) == (episode, place)]
 
     def places(self, episode: str) -> list[str]:
         """Return where the player has been, in order."""
@@ -135,8 +143,9 @@ def look(
 ) -> Scene:
     """Return the scene as the protagonist knows it; the map fits in *size*.
 
-    With *told*, only the things and ways named in it.  Where one is needs no
-    telling: whoever crosses a door sees where it leads.
+    With *told*, only the things and ways named in it, in the order of the
+    telling.  Where one is needs no telling: whoever crosses a door sees where it
+    leads.  A way that the skin does not point out yet is just one more thing.
     """
     state = game.session.state
     graph = game.session.episode_manager.graph
@@ -147,6 +156,7 @@ def look(
     # In the dark nobody sees the passages, but they still know their own map.
     here = place.entity_id if place is not None else None
     exits: dict[str, str | None] = {}
+    unmarked: list[str] = []
 
     def known(name: str) -> bool:
         return told is None or (
@@ -162,17 +172,22 @@ def look(
                 exits[name] = state.get_entity(edge.to_anchor).name
             elif skin.exits == "all":
                 exits.setdefault(name, None)
+            else:
+                unmarked.append(name)
     seen = {t.entity_id for t in view.around}
+    things = [
+        t.name for t in view.around if t.entity_id not in hidden and known(t.name)
+    ]
+    if told is not None and here is not None:
+        things += [n for n in dict.fromkeys(unmarked) if n not in exits and n not in things]
+        things.sort(key=told.order(game.episode_id, here).index)
     drawings = skin.pictures.get(game.episode_id, {}).get(here or "", [])
     return Scene(
         picture=None if here is None or state.is_dark(here) else next(
             (d.file for d in drawings if d.seen is None or d.seen in seen), None
         ),
         place=None if place is None else place.name,
-        things=tuple(
-            t.name for t in view.around
-            if t.entity_id not in hidden and known(t.name)
-        ),
+        things=tuple(things),
         carried=tuple(
             t.name for t in view.carried
             if t.entity_id not in hidden
