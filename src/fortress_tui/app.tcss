@@ -6,10 +6,9 @@ Screen.plain { background: black; align-horizontal: center; }
 #middle { height: 1fr; background: $background; }
 #order { height: auto; background: $background; }
 #prompt { width: 2; margin-left: 1; display: none; color: $accent; }
-#story { width: 1fr; padding: 0 0 0 1; scrollbar-size-vertical: 1; }
-#telling { width: 1fr; }
-#picture { margin: 0 0 1 1; }
-.line { width: 100%; max-width: 92; height: auto; margin-bottom: 1; }
+#story { width: 1fr; scrollbar-size-vertical: 1; }
+/* Rows are whole and leave no gap: the picture is drawn row by row. */
+.line { width: 100%; height: auto; padding: 0 0 1 1; }
 #side { width: 32; height: 100%; overflow-y: auto; scrollbar-size-vertical: 1; }
 .panel {
     height: auto; padding: 0 1; background: $panel;

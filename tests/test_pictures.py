@@ -1,50 +1,51 @@
-"""Pictures: which way to draw, how large, and what is sent to the terminal."""
+"""Pictures: which way to draw, how they fill the window, and what is sent."""
 
-import asyncio
 import re
 
 import pytest
 from PIL import Image
-from textual.app import App
-from textual.geometry import Size
-from textual.screen import ModalScreen
+from rich.segment import Segment
+from rich.style import Style
+from textual.geometry import Offset, Size
+from textual.strip import Strip
 from textual_image import renderable
 from textual_image.renderable import tgp
 
 from fortress_tui import pictures as module
-from fortress_tui.pictures import Picture, fit, way_to_draw
+from fortress_tui.pictures import Backdrop, lay, way_to_draw
 
-RED, BLUE = (255, 0, 0), (0, 0, 255)
+RED, BLUE, BLACK = (255, 0, 0), (0, 0, 255), (0, 0, 0)
+CELLS = Size(20, 4)
+CORNER = Offset(3, 2)
+
+
+@pytest.fixture(autouse=True)
+def cell(monkeypatch):
+    monkeypatch.setattr(module, "get_cell_size", lambda: (10, 20))
 
 
 @pytest.fixture
 def film(tmp_path):
-    """Two frames of 40 by 20: red, then blue."""
+    """Two frames, red and blue, with the shape of the window."""
     path = tmp_path / "film.webp"
-    Image.new("RGB", (40, 20), RED).save(
-        path, save_all=True, append_images=[Image.new("RGB", (40, 20), BLUE)], lossless=True
-    )
+    frames = [Image.new("RGB", (200, 80), colour) for colour in (RED, BLUE)]
+    frames[0].save(path, save_all=True, append_images=frames[1:], lossless=True)
     return path
 
 
-def run(way, steps):
-    class Cinema(App):
-        def compose(self):
-            yield Picture(way)
-
-    async def session():
-        app = Cinema()
-        async with app.run_test(size=(60, 30)) as pilot:
-            await pilot.pause()
-            await steps(app, app.query_one(Picture), pilot)
-
-    asyncio.run(session())
+def backdrop(way, path, cells=CELLS):
+    made = Backdrop(way)
+    made.show(path)
+    made.fit(cells, BLACK)
+    return made
 
 
-@pytest.fixture(autouse=True)
-def by_hand(monkeypatch):
-    """Frames go by only when a test says so."""
-    monkeypatch.setattr(module, "PACE", 3600)
+def line(text, width=20, style=Style()):
+    return Strip([Segment(text.ljust(width), style)], width)
+
+
+def behind(made, strip, y=0, x=0, alone=True):
+    return made.behind(strip, Offset(x, y), CORNER, alone)
 
 
 @pytest.mark.parametrize("best, colours, way", [
@@ -61,99 +62,130 @@ def test_the_way_to_draw_is_the_best_of_the_terminal(best, colours, way, monkeyp
     assert way_to_draw() == way
 
 
-def test_a_picture_keeps_its_shape():
-    assert fit((40, 20), (100, 10), (10, 20)) == Size(40, 10)  # as tall as there is room
-    assert fit((40, 20), (20, 10), (10, 20)) == Size(20, 5)  # as wide
-    assert fit((4000, 20), (20, 10), (10, 20)) == Size(20, 1)
+def test_a_picture_is_veiled_on_the_side_of_the_text():
+    sheet = lay(Image.new("RGB", (200, 80), RED), (200, 80), BLACK)
+    reds = [sheet.getpixel((x, 40))[0] for x in (0, 60, 120, 199)]
+    assert reds == sorted(reds)
+    assert reds[0] == 70 and 220 <= reds[-1] <= 225
 
 
-def test_blocks_move_and_stand_still(film):
-    async def steps(app, picture, pilot):
-        def colour():
-            return picture.render_line(0)._segments[0].style.color.triplet
-
-        assert not picture.display
-        picture.show(film, 50, 10)
-        await pilot.pause()
-        assert picture.region.size == Size(40, 10)
-        assert colour() == RED
-        picture._turn()
-        assert colour() == BLUE
-        picture._turn()
-        assert colour() == RED
-        picture.moving = False
-        picture._turn()
-        assert colour() == RED
-        picture.moving = True
-        picture.show(film, 50, 5)
-        assert not picture.display  # too low to tell anything
-        picture._turn()
-        picture.show(film, 50, 10)
-        assert picture.display and colour() == RED
-        picture.show(None, 50, 10)
-        assert not picture.display
-        assert str(picture.render()) == ""
-
-    run("blocks", steps)
+def test_a_picture_fades_before_the_end_of_a_taller_window():
+    sheet = lay(Image.new("RGB", (200, 80), RED), (200, 400), BLUE)
+    tall = round(80 * 1.35)
+    assert sheet.getpixel((199, 0))[0] > 200
+    assert sheet.getpixel((199, tall - 1))[2] > 245
+    assert sheet.getpixel((199, tall)) == BLUE == sheet.getpixel((0, 399))
 
 
-def test_sixels_are_encoded_once_and_wait_while_covered(film, monkeypatch):
+def test_letters_go_over_the_cells_of_the_picture(film):
+    made = backdrop("blocks", film)
+    red = Style(color="green", bold=True)
+    drawn = behind(made, line(" go on", style=red), y=1)
+    assert drawn.cell_length == 20
+    assert drawn.text == "▀go on" + "▀" * 14  # the space between words is text
+    letter, blank = list(drawn)[1], list(drawn)[0]
+    assert letter.style.bold and letter.style.color.name == "green"
+    # The colour behind a letter is dimmer than that of the picture.
+    assert 0 < letter.style.bgcolor.triplet.red < blank.style.bgcolor.triplet.red
+    assert blank.style.color.triplet[1:] == (0, 0)
+
+
+def test_what_is_hidden_wide_or_combined_is_drawn_right(film):
+    made = backdrop("blocks", film)
+    hidden = Style(color="#000000", bgcolor="#000000")
+    strip = Strip([
+        Segment("ab", hidden), Segment("e\u0301"), Segment(" ", Style(reverse=True)),
+        Segment("世"), Segment("  x"),
+    ], 9)
+    drawn = behind(made, strip)
+    assert drawn.text == "▀▀e\u0301 世▀▀x"
+    assert drawn.cell_length == sum(s.cell_length for s in drawn) == 9
+
+
+def test_what_is_out_of_the_window_or_has_no_picture_stays(film):
+    strip = line("go")
+    assert behind(backdrop("blocks", None), strip) is strip
+    made = backdrop("blocks", film)
+    assert behind(made, strip, y=4) is strip
+    assert behind(made, strip, y=-1) is strip
+    assert behind(made, strip, x=1) is strip
+
+
+def test_frames_go_by_unless_it_stands_still(film, tmp_path):
+    made = backdrop("blocks", film)
+
+    def colour():
+        drawn = list(behind(made, line("")))[-1].style.bgcolor.triplet
+        return "red" if drawn.red > drawn.blue else "blue"
+
+    assert colour() == "red"
+    assert made.turn() and colour() == "blue"
+    made.show(film)  # it is there already
+    assert colour() == "blue"
+    assert made.turn() and colour() == "red"
+    made.moving = False
+    assert not made.turn() and colour() == "red"
+    made.moving = True
+    Image.new("RGB", (9, 9), BLUE).save(tmp_path / "one.png")
+    made.show(tmp_path / "one.png")
+    assert not made.turn() and colour() == "blue"
+
+
+def test_a_line_is_drawn_again_only_if_it_changes(film):
+    made = backdrop("blocks", film)
+    first = behind(made, line("go"))
+    assert behind(made, line("go")) is first
+    assert behind(made, line("on")).text.startswith("on")
+    made.fit(Size(20, 5), BLACK)
+    assert behind(made, line("go")) is not first
+
+
+def test_sixels_go_row_by_row_with_the_letters_over_them(film, monkeypatch):
     sent = []
 
-    def encode(image):
-        sent.append((image.size, image.getpixel((0, 0))))
+    def encode(image, options):
+        sent.append(image.size)
         return f"<{len(sent)}>"
 
     monkeypatch.setattr(module, "image_to_sixels", encode)
-
-    async def steps(app, picture, pilot):
-        def written():
-            lines = picture.render_lines(picture.size.region)
-            assert [line.cell_length for line in lines] == [40] * 10
-            return "".join(line.text for line in lines).replace(" ", "")
-
-        picture.show(film, 50, 10)
-        await pilot.pause()
-        assert picture.render_lines(picture.size.region.shrink((0, 0, 10, 0))) == []
-        assert written() == "\x1b[1;1H<1>\x1b[10;41H"
-        for _ in range(4):
-            picture._turn()
-            written()
-        assert sent == [((400, 200), RED), ((400, 200), BLUE)]
-        app.push_screen(ModalScreen())
-        await pilot.pause()
-        assert written() == ""
-        picture._turn()
-        app.pop_screen()
-        await pilot.pause()
-        assert written() == "\x1b[1;1H<1>\x1b[10;41H"  # it did not move meanwhile
-        picture.show(film, 50, 8)
-        await pilot.pause()
-        assert sent[-1] == ((320, 160), RED)
-        assert str(picture.render()) == ""
-
-    run("sixel", steps)
+    made = backdrop("sixel", film)
+    drawn = behind(made, line(" go  on"), y=1)
+    assert drawn.cell_length == 20
+    assert [bool(segment.control) for segment in drawn] == [True]
+    bare = re.sub(r"\x1b\[[\d;]*m", "", drawn.text)
+    assert bare == "\x1b[4;4H<1>\x1b[4;5Hgo\x1b[4;9Hon\x1b[4;24H"
+    assert sent == [(200, 20)]
+    behind(made, line("other"), y=1)
+    assert sent == [(200, 20)]  # each row is encoded once
+    # Covered, or sharing the row with something else, it is drawn with cells.
+    assert behind(made, line("go"), y=1, alone=False).text == "go" + "▀" * 18
+    assert behind(made, line("go", 9), y=1).text == "go" + "▀" * 7
+    assert sent == [(200, 20)]
 
 
-def test_a_real_sixel():
-    drawn = module.image_to_sixels(Image.new("RGB", (6, 6), RED))
-    assert re.fullmatch(r"\x1bP.*#\d+;2;100;0;0.*\x1b\\", drawn, re.DOTALL)
+def test_a_real_sixel_says_its_height(film):
+    drawn = behind(backdrop("sixel", film), line("")).text
+    assert '"1;1;200;20#0;2;' in drawn
 
 
-def test_kitty_forgets_what_is_not_shown_any_more(film, monkeypatch):
+def test_kitty_shows_each_cell_of_a_picture_sent_once(film, monkeypatch):
     sent = []
     monkeypatch.setattr(tgp, "_send_tgp_message", lambda **said: sent.append(said))
+    made = backdrop("tgp", film)
+    drawn = behind(made, line("go"), y=1)
+    assert drawn.cell_length == sum(s.cell_length for s in drawn) == 20
+    behind(made, line("on"), y=2)
+    placed = [said for said in sent if said.get("a") == "p"]
+    assert [(said["c"], said["r"]) for said in placed] == [CELLS]
+    number = placed[0]["i"]
+    marks = [module._NUMBER_TO_DIACRITIC[n] for n in (1, 2, number >> 24 & 255)]
+    third = list(drawn)[2]
+    assert third.text == chr(module._PLACEHOLDER) + "".join(map(chr, marks))
+    assert third.style.color.triplet == (number >> 16 & 255, number >> 8 & 255, number & 255)
+    made.show(None)
+    assert [said["I"] for said in sent if said.get("a") == "d"] == [number]
 
-    async def steps(app, picture, pilot):
-        picture.show(film, 50, 10)
-        await pilot.pause()
-        picture._turn()
-        await pilot.pause()
-        picture._turn()
-        await pilot.pause()
-        images = {said["i"] for said in sent if "f" in said}
-        assert len(images) == 2  # each frame travels once
-        picture.show(None, 50, 10)
-        assert {said["I"] for said in sent if said.get("a") == "d"} == images
 
-    run("tgp", steps)
+def test_a_window_too_wide_for_kitty_is_drawn_with_blocks(film):
+    made = backdrop("tgp", film, Size(300, 4))
+    assert behind(made, line("", 300)).text == "▀" * 300

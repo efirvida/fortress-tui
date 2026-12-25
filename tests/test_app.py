@@ -11,10 +11,11 @@ from textual import events
 from textual.containers import ScrollableContainer, VerticalScroll
 from textual.widgets import Static
 
+from fortress_engine.engine.state import WorldState
+
 from fortress_tui import app as module
 from fortress_tui.app import FortressApp, Help, Map, Reader, Title, main, saves_of
 from fortress_tui.game import Game, Line, Turn
-from fortress_tui.pictures import Picture
 from fortress_tui.skin import Skin, load_skin
 from tests.conftest import DEMO, WALK
 
@@ -36,6 +37,12 @@ def run(steps, skin=None, size=ROOMY, **options):
             await steps(app, pilot)
 
     asyncio.run(session())
+
+
+@pytest.fixture(autouse=True)
+def pictures_by_hand(monkeypatch):
+    """Pictures move only when a test says so."""
+    monkeypatch.setattr(module, "PICTURE_PACE", 3600)
 
 
 async def order(app, pilot, *orders):
@@ -733,7 +740,7 @@ def test_the_command_line(monkeypatch, tmp_path, capsys):
     assert [a._titles for a in seen] == [True, False]
     assert seen[0].skin == load_skin("demo_5rooms")
     assert seen[1].game.session.state.chance == "3"
-    assert [a._way for a in seen] == ["tgp", "none"]
+    assert [a.backdrop.way for a in seen] == ["tgp", "none"]
     assert saves_of("demo-5rooms") == tmp_path / ".local/share/fortress-tui/demo-5rooms.db"
     assert saves_of("demo-5rooms").parent.is_dir()
     with pytest.raises(SystemExit, match=r"^fortress-tui: world\.yaml not found at "):
@@ -792,8 +799,7 @@ def illustrated(tmp_path):
 
 
 def shown(app):
-    picture = app.query_one(Picture)
-    return picture.path.stem if picture.display else None
+    return app.backdrop.path.stem if app.backdrop.path else None
 
 
 def notices(app):
@@ -802,10 +808,7 @@ def notices(app):
 
 def test_the_picture_follows_what_there_is(illustrated):
     async def steps(app, pilot):
-        await order(app, pilot, "mirar")
-        assert shown(app) == "with"
-        assert app.query_one(Picture).region.size == (52, 13)
-        assert app.query_one("#story").region.y == 15
+        assert shown(app) == "with"  # from the moment of entering
         assert notices(app) == [app.words["pictures_blocks"]]
         await order(app, pilot, "tomar llave")
         assert shown(app) == "without"
@@ -824,25 +827,21 @@ def test_the_picture_follows_what_there_is(illustrated):
     run(steps, illustrated)
 
 
-def test_the_picture_does_not_get_ahead_of_the_texts(illustrated, said):
+def test_nothing_is_seen_in_the_dark(illustrated, monkeypatch):
+    monkeypatch.setattr(WorldState, "is_dark", lambda state, place: True)
+
     async def steps(app, pilot):
-        app._told = module.Told()  # as if nothing had been said on entering
-        app._look()
         assert shown(app) is None
-        await order(app, pilot, "mirar")
-        assert shown(app) == "with"
 
     run(steps, illustrated)
 
 
 def test_pictures_stop_and_go_away_with_a_key(illustrated):
     async def steps(app, pilot):
-        await order(app, pilot, "mirar")
-        picture = app.query_one(Picture)
         for state in ((False, "with"), (False, None), (True, "with")):
             await pilot.press("f8")
             await pilot.pause()
-            assert (picture.moving, shown(app)) == state
+            assert (app.backdrop.moving, shown(app)) == state
         assert notices(app) == [
             "Imágenes quietas", "Sin imágenes", "Imágenes con movimiento",
         ]
@@ -850,23 +849,41 @@ def test_pictures_stop_and_go_away_with_a_key(illustrated):
     run(steps, illustrated, pictures="sixel")
 
 
-def test_a_picture_makes_room_for_the_panels(tmp_path):
-    Image.new("RGB", (400, 20)).save(tmp_path / "wide.png")
-    skin = Skin(pictures={"episode-01": {"celda": [{"file": tmp_path / "wide.png"}]}})
-
+def test_the_picture_fills_the_window_behind_the_texts(illustrated):
+    """Every cell of the window has it, also around and between the texts."""
     async def steps(app, pilot):
         await order(app, pilot, "mirar")
-        assert app.query_one(Picture).region.width == 120 - 3 - 32
-        await pilot.press("f2")
-        await pilot.pause()
-        assert app.query_one(Picture).region.width == 117
+        window = app.query_one("#story").region
+        assert window.width == 120 - 32
+        plain = app.query_one("#story").background_colors[1].rich_color
+        lines = app.screen._compositor.render_strips()
+        for y in range(window.y, window.y + 20):
+            row = lines[y].crop(0, window.width)
+            assert row.cell_length == window.width
+            grounds = {segment.style.bgcolor for segment in row}
+            assert plain not in grounds and None not in grounds, y
+        assert "".join(s.text for s in lines[window.y]).startswith("▀La fuga▀")
 
-    run(steps, skin)
+    run(steps, illustrated)
+
+
+def test_the_picture_moves_only_in_sight(illustrated):
+    async def steps(app, pilot):
+        turned = []
+        app.backdrop.turn = lambda: turned.append(1) or len(turned) == 1
+        app._move_picture()
+        app._move_picture()
+        assert len(turned) == 2
+        await pilot.press("f1")
+        await pilot.pause()
+        app._move_picture()
+        assert len(turned) == 2
+
+    run(steps, illustrated)
 
 
 def test_a_terminal_without_colours_says_so_instead(illustrated):
     async def steps(app, pilot):
-        await order(app, pilot, "mirar")
         assert shown(app) is None
         await pilot.press("f8")
         await pilot.pause()

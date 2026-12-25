@@ -19,9 +19,12 @@ from textual.containers import (
     Vertical,
     VerticalScroll,
 )
+from textual.geometry import Region
 from textual.screen import ModalScreen
+from textual.strip import Strip
 from textual.suggester import Suggester
 from textual.theme import Theme
+from textual.widget import Widget
 from textual.widgets import Footer, Input, Static
 
 from fortress_engine.events.event_types import (
@@ -35,7 +38,7 @@ from fortress_tui.atlas import Atlas, draw
 from fortress_tui.game import Game, GameError, Line, Turn
 from fortress_tui.i18n import labels
 from fortress_tui.notes import keep, notes_of, recall
-from fortress_tui.pictures import WAYS, Picture, Way, way_to_draw
+from fortress_tui.pictures import WAYS, Backdrop, Way, way_to_draw
 from fortress_tui.reading import pages, same_place, torn
 from fortress_tui.scene import Scene, Told, look, parts, same
 from fortress_tui.skin import Page, Skin, SkinError, load_skin
@@ -54,11 +57,11 @@ EDGES = {
 }
 #: Narrower than this, the panels would not leave 78 columns to the text.
 ROOMY = 112
-#: Columns of the panels, as in the style sheet.
-SIDE = 32
 #: Columns of a page to read, seconds between strokes, and letters in each.
 PAPER = 80
 TYPING_PACE = 1 / 30
+#: Seconds each frame of a picture is seen.
+PICTURE_PACE = 0.16
 TYPED_AT_ONCE = 4
 #: The theme of the game, enriched and original.
 OWN_THEMES = ("game", "game-original")
@@ -151,6 +154,29 @@ class Title(ModalScreen[None]):
             self.set_timer(page.seconds, lambda: self._turn(number + 1))
 
 
+class Story(VerticalScroll):
+    """The texts told, over the picture of the place."""
+
+    def __init__(self, backdrop: Backdrop) -> None:
+        super().__init__(id="story", can_focus=False)
+        self._backdrop = backdrop
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        return self.illustrate(self, crop, super().render_lines(crop))
+
+    def illustrate(self, widget: Widget, crop: Region, lines: list[Strip]) -> list[Strip]:
+        """Put the picture behind the *lines* of a *widget* in this window."""
+        window = self.scrollable_content_region
+        self._backdrop.fit(window.size, self.background_colors[1].rgb)
+        # Nothing may be over a row of sixels: neither a screen nor a notice.
+        alone = self.screen.is_active and not self.screen.query("Toast")
+        start = widget.region.offset + crop.offset - window.offset
+        return [
+            self._backdrop.behind(line, start + (0, number), window.offset, alone)
+            for number, line in enumerate(lines)
+        ]
+
+
 class Paragraph(Static):
     """A text of the story that knows what it says, to be dressed again."""
 
@@ -160,6 +186,11 @@ class Paragraph(Static):
         self.ways = [way.name for way in around.exits]
         self.names = [*around.things, *around.carried, *self.ways]
         self.place = place
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        lines = super().render_lines(crop)
+        story = self.parent
+        return story.illustrate(self, crop, lines) if isinstance(story, Story) else lines
 
     def dress(self, skin: Skin) -> Text:
         """Return the text as *skin* shows it."""
@@ -385,7 +416,7 @@ class FortressApp(App[None]):
         self.scene: Scene | None = None
         self._told = Told()
         self._notes = notes
-        self._way = pictures
+        self.backdrop = Backdrop(pictures)
         self._way_told = pictures in ("sixel", "tgp")  # nothing to warn about
         self._pictured = True
         self._titles = titles
@@ -422,12 +453,7 @@ class FortressApp(App[None]):
             *(Static(id=f"panel-{name}", classes="panel") for name in rich.panels),
             id="side",
         )
-        middle = [
-            Vertical(
-                Picture(self._way), VerticalScroll(id="story", can_focus=False), id="telling"
-            ),
-            side,
-        ]
+        middle = [Story(self.backdrop), side]
         yield Static(id="top")
         yield Static(id="bar")
         yield Horizontal(
@@ -464,6 +490,7 @@ class FortressApp(App[None]):
         self.query_one("#debug").display = False
         if self._skins[0].typed or self._skins[1].typed:
             self.set_interval(TYPING_PACE, self._type)
+        self.set_interval(PICTURE_PACE, self._move_picture)
         self._begin()
 
     def on_resize(self, event: events.Resize) -> None:
@@ -472,20 +499,20 @@ class FortressApp(App[None]):
 
     def _make_room(self, width: int) -> None:
         self.query_one("#side").display = bool(self.skin.panels) and width >= ROOMY
-        self._show_picture()
 
     def _show_picture(self) -> None:
-        """Show the place over the story, in up to a third of the screen."""
+        """Put the place behind the story."""
         path = self.scene.picture if self.scene is not None and self._pictured else None
         if path is not None and not self._way_told:
             self._way_told = True
-            self.notify(self.words[f"pictures_{self._way}"], timeout=10)
-        side = self.query_one("#side")
-        self.query_one(Picture).show(
-            None if self._way == "none" else path,
-            self.size.width - 3 - (SIDE if side.display else 0),
-            self.size.height // 3,
-        )
+            self.notify(self.words[f"pictures_{self.backdrop.way}"], timeout=10)
+        self.backdrop.show(None if self.backdrop.way == "none" else path)
+        self.query_one(Story).refresh()
+
+    def _move_picture(self) -> None:
+        """Go to the next frame of the picture, if it is in sight."""
+        if len(self.screen_stack) == 1 and self.backdrop.turn():
+            self.query_one(Story).refresh()
 
     @property
     def _own_theme(self) -> str:
@@ -732,14 +759,13 @@ class FortressApp(App[None]):
         """Show or hide the side."""
         side = self.query_one("#side")
         side.display = not side.display and bool(self.skin.panels)
-        self._show_picture()
 
     def action_pictures(self) -> None:
         """Go from moving pictures to still ones, to none, and back."""
-        if self._way == "none":
+        if self.backdrop.way == "none":
             self.notify(self.words["pictures_none"])
             return
-        picture = self.query_one(Picture)
+        picture = self.backdrop
         if self._pictured and picture.moving:
             picture.moving = False
         else:
@@ -825,6 +851,7 @@ class FortressApp(App[None]):
         self._begin()
 
     def on_unmount(self) -> None:
+        self.backdrop.forget()
         self.speaker.close()
 
 

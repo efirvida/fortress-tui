@@ -90,7 +90,7 @@ original:
   prompt: "►"
 ```
 
-**Pictures** are WebP, PNG or GIF, moving if they have several frames, and appear once the text has said where one is. The terminal is asked what it can do. Kitty, Ghostty, Konsole, WezTerm and Windows Terminal 1.22 or later show them sharp; any other with 256 colours, drawn with blocks and with a notice; with fewer colours there is only the notice.
+**Pictures** are WebP, PNG or GIF, moving if they have several frames, and go behind the text from the moment of entering, dimmer on its side so it reads well. The terminal is asked what it can do. Kitty, Ghostty, Konsole, WezTerm and Windows Terminal 1.22 or later show them sharp; any other with 256 colours, drawn with blocks and with a notice; with fewer colours there is only the notice.
 
 If the world declares `credits`, they are the first thing shown, in both modes: whose the game is, and how a port differs from it.
 

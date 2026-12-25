@@ -162,13 +162,12 @@ def look(
                 exits[name] = leads_to if known(leads_to, edge.to_anchor) else None
             elif skin.exits == "all":
                 exits.setdefault(name, None)
-    seen = {t.entity_id for t in view.around if known(t.name)}
+    seen = {t.entity_id for t in view.around}
     drawings = skin.pictures.get(game.episode_id, {}).get(here or "", [])
     return Scene(
-        # Nor does the picture get ahead of the texts.
-        picture=next(
+        picture=None if here is None or state.is_dark(here) else next(
             (d.file for d in drawings if d.seen is None or d.seen in seen), None
-        ) if place is not None and known(place.name) else None,
+        ),
         place=None if place is None else place.name if known(place.name) else "",
         things=tuple(
             t.name for t in view.around

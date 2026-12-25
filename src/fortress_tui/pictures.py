@@ -1,4 +1,4 @@
-"""Pictures of the places, as sharp as each terminal can show them.
+"""Pictures of the places, behind the text, as sharp as each terminal can.
 
 The terminal is asked what it can do, not recognised by its name.  It has to be
 asked before Textual starts reading what it answers: importing this is enough.
@@ -6,29 +6,34 @@ asked before Textual starts reading what it answers: importing this is enough.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal, get_args
 
-from PIL import Image, ImageSequence
+from PIL import Image, ImageOps, ImageSequence
+from rich.cells import cell_len
+from rich.color import Color
+from rich.color_triplet import ColorTriplet
 from rich.console import Console
 from rich.control import Control
 from rich.segment import ControlType, Segment
 from rich.style import Style
-from textual.app import RenderResult
-from textual.geometry import Region, Size
+from textual.geometry import Offset, Size
 from textual.strip import Strip
-from textual.widget import Widget
 from textual_image import renderable
-from textual_image._sixel import image_to_sixels
+from textual_image._sixel import SixelOptions, image_to_sixels
 from textual_image._terminal import get_cell_size
+from textual_image.renderable.tgp import _NUMBER_TO_DIACRITIC, _PLACEHOLDER
 
 #: ``sixel`` and ``tgp`` are sharp; ``blocks`` paints two colours in each cell.
 Way = Literal["sixel", "tgp", "blocks", "none"]
 WAYS: tuple[Way, ...] = get_args(Way)
-#: Seconds each frame is seen.
-PACE = 0.16
-#: Fewer rows than these tell nothing.
-LEAST_ROWS = 6
+RGB = tuple[int, int, int]
+#: How much of the picture is seen, from the side of the text to the other.
+VEIL = (70, 225)
+#: How much taller than it is may a picture be cut to fill the window.
+STRETCH = 1.35
+NOTHING = Style()
 
 
 def way_to_draw() -> Way:
@@ -40,101 +45,227 @@ def way_to_draw() -> Way:
     return "blocks" if Console().color_system in ("truecolor", "256") else "none"
 
 
-def fit(image: tuple[int, int], room: tuple[int, int], cell: tuple[int, int]) -> Size:
-    """Return the columns and rows an image takes, whole, in some *room*."""
-    (width, height), (columns, rows), (across, down) = image, room, cell
-    columns = min(columns, rows * down * width // (height * across))
-    return Size(columns, max(1, round(columns * across * height / (width * down))))
+@lru_cache(maxsize=65536)
+def _paint(front: RGB | None, back: RGB) -> Style:
+    """Return the style of a cell with these colours."""
+    return Style.from_color(
+        None if front is None else Color.from_triplet(ColorTriplet(*front)),
+        Color.from_triplet(ColorTriplet(*back)),
+    )
 
 
-class Picture(Widget):
-    """A picture, moving if it has several frames."""
+def lay(frame: Image.Image, size: tuple[int, int], ground: RGB) -> Image.Image:
+    """Return *frame* over a sheet of *size* pixels, veiled where the text goes.
+
+    It takes the whole width from the top, and fades away before its end if the
+    sheet is taller.
+    """
+    width, height = size
+    tall = min(height, round(width * frame.height / frame.width * STRETCH))
+    picture = ImageOps.fit(frame, (width, tall), Image.Resampling.LANCZOS)
+    low, high = VEIL
+    veil = Image.linear_gradient("L").rotate(90).resize((width, tall)).point(
+        [round(low + (high - low) * (n / 255) ** 1.5) for n in range(256)]
+    )
+    if tall < height:
+        end = Image.linear_gradient("L").rotate(180).point([min(255, n * 3) for n in range(256)])
+        veil = Image.composite(veil, Image.new("L", veil.size), end.resize(veil.size))
+    sheet = Image.new("RGB", size, ground)
+    sheet.paste(picture, (0, 0), veil)
+    return sheet
+
+
+def _colours(image: Image.Image, size: tuple[int, int]) -> list[RGB]:
+    """Return the colours of *image* made as small as *size*, row by row."""
+    values = iter(image.resize(size, Image.Resampling.BOX).tobytes())
+    return list(zip(values, values, values))
+
+
+class _Sheet:
+    """A frame ready to be drawn; each part is prepared when first needed."""
+
+    def __init__(self, frame: Image.Image, way: Way, cells: Size, ground: RGB) -> None:
+        self.way = way
+        self._cell = get_cell_size() if way in ("sixel", "tgp") else (1, 2)
+        columns, rows = cells
+        self._image = lay(frame, (columns * self._cell[0], rows * self._cell[1]), ground)
+        self._columns, self._rows = cells
+        self._halves = _colours(self._image, (columns, rows * 2))
+        dimmed = Image.blend(self._image, Image.new("RGB", self._image.size, ground), 0.5)
+        self._cells = _colours(dimmed, (columns, rows))
+        self._sixels: dict[int, str] = {}
+        self._kitty: renderable.TGPImage | None = None
+        #: Lines drawn already, by what they had and where: most do not change.
+        self.drawn: dict[tuple[Offset, Offset, bool], tuple[Strip, Strip]] = {}
+
+    def under(self, x: int, y: int) -> RGB:
+        """Return the colour behind a letter, dimmer than the rest."""
+        return self._cells[y * self._columns + x]
+
+    def halves(self, x: int, y: int) -> tuple[RGB, RGB]:
+        """Return the colours of the upper and lower half of a cell."""
+        return (
+            self._halves[2 * y * self._columns + x],
+            self._halves[(2 * y + 1) * self._columns + x],
+        )
+
+    def sixels(self, y: int) -> str:
+        """Return a row of cells as sixels."""
+        if y not in self._sixels:
+            down = self._cell[1]
+            row = self._image.crop((0, y * down, self._image.width, (y + 1) * down))
+            self._sixels[y] = image_to_sixels(row, SixelOptions(colors=96))
+        return self._sixels[y]
+
+    def kitty(self, x: int, y: int) -> Segment:
+        """Return the cell that shows a part of the picture sent to the terminal."""
+        if self._kitty is None:
+            self._kitty = renderable.TGPImage(self._image)
+            self._kitty._send_image_to_terminal(*self._image.size)
+            self._kitty._create_virtual_placement(self._columns, self._rows)
+        number = self._kitty.terminal_image_id or 0
+        marks = (_NUMBER_TO_DIACRITIC[n] for n in (y, x, number >> 24 & 255))
+        return Segment(
+            chr(_PLACEHOLDER) + "".join(map(chr, marks)),
+            Style.from_color(Color.from_rgb(number >> 16 & 255, number >> 8 & 255, number & 255)),
+        )
+
+    def forget(self) -> None:
+        """Take the picture out of the terminal."""
+        if self._kitty is not None:
+            self._kitty.cleanup()
+
+
+class Backdrop:
+    """A picture, moving if it has several frames, behind the lines of a window."""
 
     def __init__(self, way: Way) -> None:
-        super().__init__(id="picture")
         self.way = way
         self.moving = True
         self.path: Path | None = None
         self._frames: list[Image.Image] = []
-        self._ready: dict[int, str | renderable.TGPImage | renderable.HalfcellImage] = {}
+        self._sheets: dict[int, _Sheet] = {}
         self._at = 0
         self._cells = Size(0, 0)
+        self._ground: RGB = (0, 0, 0)
 
-    def on_mount(self) -> None:
-        self.display = False
-        self.set_interval(PACE, self._turn)
-
-    def on_unmount(self) -> None:
-        self._forget()
-
-    def show(self, path: Path | None, columns: int, rows: int) -> None:
-        """Show the picture at *path*, if any, within *columns* and *rows*."""
-        if path != self.path:
-            self._forget()
-            self.path = path
-            self._at = 0
-            self._frames = []
-            if path is not None:
-                with Image.open(path) as image:
-                    self._frames = [
-                        frame.convert("RGB") for frame in ImageSequence.Iterator(image)
-                    ]
-        self.display = bool(self._frames) and rows >= LEAST_ROWS and columns > 0
-        if not self.display:
+    def show(self, path: Path | None) -> None:
+        """Put the picture at *path*, if any."""
+        if path == self.path:
             return
-        cells = fit(self._frames[0].size, (columns, rows), get_cell_size())
-        if cells != self._cells:
-            self._forget()
-            self._cells = cells
-            self.styles.width, self.styles.height = cells
-        self.refresh()
+        self.forget()
+        self.path = path
+        self._at = 0
+        self._frames = []
+        if path is not None:
+            with Image.open(path) as image:
+                self._frames = [f.convert("RGB") for f in ImageSequence.Iterator(image)]
 
-    def _forget(self) -> None:
-        """Drop what was ready to be drawn, also from the terminal."""
-        for drawn in self._ready.values():
-            if not isinstance(drawn, str):
-                drawn.cleanup()
-        self._ready.clear()
+    def fit(self, cells: Size, ground: RGB) -> None:
+        """Make it as large as the window, over the colour of its background."""
+        if self.way == "tgp" and max(cells) > len(_NUMBER_TO_DIACRITIC):
+            self.way = "blocks"  # there are no marks for so many cells
+        if (cells, ground) != (self._cells, self._ground):
+            self.forget()
+            self._cells, self._ground = cells, ground
 
-    def _turn(self) -> None:
-        """Go to the next frame, while it is in sight."""
-        if self.moving and self.display and len(self._frames) > 1 and self.screen.is_active:
-            self._at = (self._at + 1) % len(self._frames)
-            self.refresh()
+    def forget(self) -> None:
+        """Drop what was ready to be drawn."""
+        for sheet in self._sheets.values():
+            sheet.forget()
+        self._sheets.clear()
 
-    def _drawn(self) -> str | renderable.TGPImage | renderable.HalfcellImage:
-        """Return the frame in turn, which is prepared only once."""
-        if self._at not in self._ready:
-            frame, (columns, rows) = self._frames[self._at], self._cells
-            if self.way == "sixel":
-                across, down = get_cell_size()
-                self._ready[self._at] = image_to_sixels(
-                    frame.resize((columns * across, rows * down), Image.Resampling.LANCZOS)
-                )
+    def turn(self) -> bool:
+        """Go to the next frame; tell whether there is one."""
+        if not self.moving or len(self._frames) < 2:
+            return False
+        self._at = (self._at + 1) % len(self._frames)
+        return True
+
+    def behind(self, strip: Strip, at: Offset, corner: Offset, alone: bool) -> Strip:
+        """Return a line of text with the picture behind.
+
+        The line starts *at* that cell of the window, whose *corner* is there in
+        the terminal.  Something else is drawn over it unless it is *alone*.
+        """
+        columns, rows = self._cells
+        if not (
+            self._frames and 0 <= at.y < rows and at.x + strip.cell_length <= columns
+        ):
+            return strip
+        if self._at not in self._sheets:
+            self._sheets[self._at] = _Sheet(
+                self._frames[self._at], self.way, self._cells, self._ground
+            )
+        sheet = self._sheets[self._at]
+        before, drawn = sheet.drawn.get((at, corner, alone), (None, strip))
+        if before != strip:
+            if self.way == "sixel" and alone and strip.cell_length == columns:
+                drawn = _over_sixels(strip, sheet, at.y, corner + at, columns)
             else:
-                draw = renderable.TGPImage if self.way == "tgp" else renderable.HalfcellImage
-                self._ready[self._at] = draw(frame, columns, rows)
-        return self._ready[self._at]
+                drawn = _over_cells(strip, sheet, at)
+            sheet.drawn[at, corner, alone] = strip, drawn
+        return drawn
 
-    def render(self) -> RenderResult:
-        drawn = self._drawn() if self._frames else ""
-        return "" if isinstance(drawn, str) else drawn
 
-    def render_lines(self, crop: Region) -> list[Strip]:
-        """Draw; sixels are not text, so they go along with the last line."""
-        if self.way != "sixel":
-            return super().render_lines(crop)
-        ground = Style(bgcolor=self.background_colors[1].rich_color)
-        blank = Segment(" " * crop.width, ground)
-        lines = [Strip([blank], crop.width) for _ in range(crop.height)]
-        if lines and self._frames and self.screen.is_active:  # else, something covers it
-            corner = self.region.offset
-            end = corner + (crop.right, crop.bottom - 1)
-            lines[-1] = Strip([
-                blank,
-                Segment(Control.move_to(*corner).segment.text),
-                Segment(str(self._drawn()), None, ((ControlType.CURSOR_FORWARD, 0),)),
-                # Textual goes on writing from where the line ends.
-                Segment(Control.move_to(*end).segment.text),
-            ], crop.width)
-        return lines
+def _over_cells(strip: Strip, sheet: _Sheet, at: Offset) -> Strip:
+    """Return the letters over cells that have the colours of the picture."""
+    x, y = at
+    drawn: list[Segment] = []
+    for letter, style, wide in _cells_of(strip):
+        if letter:
+            drawn.append(Segment(letter, style + _paint(None, sheet.under(x, y))))
+        elif sheet.way == "tgp":
+            drawn.append(sheet.kitty(x, y))
+        else:
+            drawn.append(Segment("▀", _paint(*sheet.halves(x, y))))
+        x += wide
+    return Strip(drawn, strip.cell_length)
+
+
+def _over_sixels(
+    strip: Strip, sheet: _Sheet, y: int, start: Offset, columns: int
+) -> Strip:
+    """Return a row of sixels and the letters written over it.
+
+    What the terminal has where nothing is written stays: that is the picture.
+    """
+    written = [Control.move_to(*start).segment.text, sheet.sixels(y)]
+    x, together = 0, False
+    for letter, style, wide in _cells_of(strip):
+        if letter:
+            if not together:
+                written.append(Control.move_to(start.x + x, start.y).segment.text)
+            written.append((style + _paint(None, sheet.under(x, y))).render(letter))
+        together = bool(letter)
+        x += wide
+    # Textual goes on writing from where the line ends.
+    written.append(Control.move_to(start.x + columns, start.y).segment.text)
+    return Strip(
+        [Segment("".join(written), None, ((ControlType.CURSOR_FORWARD, 0),))], columns
+    )
+
+
+def _cells_of(strip: Strip) -> list[tuple[str, Style, int]]:
+    """Return each letter of a line, its style and its width.
+
+    The letter is empty where the picture is to be seen: what is blank or
+    hidden, but for the space between two words.
+    """
+    cells: list[tuple[str, Style, int]] = []
+    for text, style, _ in strip:
+        style = style or NOTHING
+        hidden = style.color is not None and style.color == style.bgcolor
+        for letter in text:
+            wide = cell_len(letter)
+            if not wide and cells:  # goes over the one before
+                before, own, width = cells[-1]
+                cells[-1] = (before and before + letter, own, width)
+            elif hidden or letter == " " and not style.reverse:
+                cells.extend([("", style, 1)] * wide)
+            else:
+                cells.append((letter, style, wide))
+    for i in range(1, len(cells) - 1):
+        if not cells[i][0] and cells[i - 1][0].strip() and cells[i + 1][0]:
+            cells[i] = (" ", cells[i][1], 1)
+    return cells
