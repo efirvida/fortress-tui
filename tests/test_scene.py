@@ -61,6 +61,24 @@ def test_only_what_was_told_in_a_place_is_named(game):
     assert named()[2] == (Exit("norte", "Pasillo"),)
 
 
+def test_a_way_not_pointed_out_is_one_more_thing(game):
+    """In the order of the text, so nothing gives it away."""
+    skin = Skin(exits="visited")
+    told = Told()
+
+    def named():
+        scene = look(game, skin, told=told)
+        return scene.things, scene.exits
+
+    assert named() == ((), ())
+    told.hear(game, ["Celda. Norte, llave oxidada."])
+    assert named() == (("norte", "Llave oxidada"), ())
+    play(game, "norte", "sur")
+    assert named() == (("Llave oxidada",), (Exit("norte", "Pasillo"),))
+    # Who asks for everything is not told which ways are still to be found.
+    assert look(game, skin).things == ("Llave oxidada",)
+
+
 def test_in_the_dark_only_the_place_is_learnt(game):
     told = Told()
     state = game.session.state

@@ -63,7 +63,7 @@ panels: [place, things, carried, exits, map]   # which ones, in this order
 reveal: told                # the place always; its things and ways, once the texts tell them; or `all`
 item: "  - "                # goes before each name in the lists of the story
 spaced: true                # blank lines around the place and the lists
-exits: visited              # only the ways already walked; `all` shows every one
+exits: visited              # only the ways already walked, the others told being one more thing; `all` shows every one
 hidden: [some_thing_id]     # never named in the panels
 counters: {Score: score}    # flags of the world, in the top bar
 compass: {fore: [0, -1]}    # where other passage names point to, for the map
