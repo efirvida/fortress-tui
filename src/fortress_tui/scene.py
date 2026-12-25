@@ -55,27 +55,46 @@ class Told:
     """The names the player has read, or typed, and in which place."""
 
     def __init__(self) -> None:
-        self._names: set[tuple[str, str]] = set()
+        # (episode, place, name), in the order learnt; the empty name stands
+        # for having been there.
+        self._names: dict[tuple[str, str, str], None] = {}
 
     def hear(self, game: Game, texts: Iterable[str]) -> None:
         """Learn which names of what is here are in *texts*."""
         scene = look(game, Skin())
-        here = _here(game)
+        here = place_of(game)
         if here is None or scene.place is None:
             return
+        self._names[game.episode_id, here, ""] = None
         said = _plain("\n".join(texts))
         for name in (scene.place, *scene.things, *(way.name for way in scene.exits)):
             if re.search(rf"(?<!\w){re.escape(_plain(name))}(?!\w)", said):
-                self._names.add((here, name))
+                self._names[game.episode_id, here, name] = None
 
-    def knows(self, place: str, name: str) -> bool:
+    def knows(self, episode: str, place: str, name: str) -> bool:
         """Tell whether *name* has been told in *place*."""
-        return (place, name) in self._names
+        return (episode, place, name) in self._names
+
+    def places(self, episode: str) -> list[str]:
+        """Return where the player has been, in order."""
+        return [place for ep, place, name in self._names if ep == episode and not name]
+
+    def dump(self) -> list[list[str]]:
+        """Return everything learnt, to keep it."""
+        return [list(entry) for entry in self._names]
+
+    def add(self, entries: Iterable[Iterable[str]]) -> None:
+        """Learn what another gave with :meth:`dump`."""
+        for episode, place, name in entries:
+            self._names[episode, place, name] = None
 
 
-def _here(game: Game) -> str | None:
-    state = game.session.state
-    return state.get_entity(state.active_protagonist_id).spatial_anchor
+def place_of(game: Game) -> str | None:
+    """Return the id of the place the protagonist is in."""
+    graph = game.session.episode_manager.graph
+    assert graph is not None  # an episode is always in play
+    place = perceive(game.session.state, graph).place
+    return place.entity_id if place is not None else None
 
 
 def listed(text: str, names: Iterable[str], mark: str) -> str:
@@ -112,7 +131,9 @@ def look(
     exits: dict[str, str | None] = {}
 
     def known(name: str, at: str | None = here) -> bool:
-        return told is None or (at is not None and told.knows(at, name))
+        return told is None or (
+            at is not None and told.knows(game.episode_id, at, name)
+        )
 
     if here is not None and not state.is_dark(here):
         for edge in graph.get_visible_edges(here, state):

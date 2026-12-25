@@ -27,7 +27,7 @@ This gate applies to **every slice, phase, or continuation**, before asking the 
 
 ### Testability rule (CRITICAL for a TUI)
 
-**All logic that can be pure MUST be pure** and live outside the widgets: `game.py`, `scene.py`, `skin.py`, `sound.py`, `words.py`, `reading.py` and `i18n.py` never import `textual.app` or widgets. `app.py` only paints what they compute; it is tested with Textual's pilot, typing as a person would.
+**All logic that can be pure MUST be pure** and live outside the widgets: `game.py`, `scene.py`, `skin.py`, `sound.py`, `words.py`, `reading.py`, `atlas.py`, `notes.py` and `i18n.py` never import `textual.app` or widgets. `app.py` only paints what they compute; it is tested with Textual's pilot, typing as a person would.
 
 ## Architecture constants
 

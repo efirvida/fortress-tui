@@ -35,7 +35,8 @@ fortress-tui ../fortaleza/worlds/zork
 | `↑` `↓`, `Tab` | Earlier commands; finish the word being typed |
 | `PgUp` `PgDn` | Read back |
 | `F1` | The words this world understands |
-| `F2` `F3` `F4` `F5` | Panels, what the engine says, theme, sound |
+| `F2` `F6` | Panels; the map of where you have been |
+| `F3` `F4` `F5` | What the engine says, theme, sound |
 | `Ctrl+N` `Ctrl+Q` | New game, quit |
 
 What can be typed (saving, undoing, asking for a hint…) is up to each world and its vocabulary: the interface adds no words. The panels need 112 columns; in a narrower terminal they start hidden.
@@ -120,6 +121,8 @@ panels, map  the terminal  cues → notes → speakers
 | `scene.py` | What the panels show, computed from the state after each turn (`perceive`, `get_visible_edges`). Nothing of the game is remembered, so undoing and loading just work; only which names the player has read |
 | `skin.py` | Reads and checks skins |
 | `sound.py` | Which sounds, their waves, and playing them |
+| `atlas.py` | The large map |
+| `notes.py` | Keeps what was read next to each saved game |
 | `reading.py` | Long texts cut into pages |
 | `words.py`, `i18n.py` | Typing help; the interface's own texts |
 | `app.py`, `app.tcss` | The Textual application: thin widgets over the rest |

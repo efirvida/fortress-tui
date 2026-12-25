@@ -13,16 +13,28 @@ from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import (
+    Horizontal,
+    ScrollableContainer,
+    Vertical,
+    VerticalScroll,
+)
 from textual.screen import ModalScreen
 from textual.suggester import Suggester
 from textual.theme import Theme
 from textual.widgets import Footer, Input, Static
 
-from fortress_engine.events.event_types import EPISODE_STARTED, EngineEvent
+from fortress_engine.events.event_types import (
+    EPISODE_STARTED,
+    GAME_LOADED,
+    GAME_SAVED,
+    EngineEvent,
+)
 
+from fortress_tui.atlas import Atlas, draw
 from fortress_tui.game import Game, GameError, Line, Turn
 from fortress_tui.i18n import labels
+from fortress_tui.notes import keep, notes_of, recall
 from fortress_tui.reading import pages, same_place
 from fortress_tui.scene import Scene, Told, listed, look
 from fortress_tui.skin import Page, Skin, SkinError, load_skin
@@ -198,6 +210,58 @@ class Reader(ModalScreen[None]):
         self.query_one("#text", Static).update(Text(typed))
 
 
+class Map(ModalScreen[None]):
+    """The places known so far, to walk over with the arrows."""
+
+    BINDINGS = [
+        Binding("escape,f6,enter,space", "dismiss", show=False),
+        Binding("left", "move(-8, 0)", show=False),
+        Binding("right", "move(8, 0)", show=False),
+        Binding("up", "move(0, -3)", show=False),
+        Binding("down", "move(0, 3)", show=False),
+        Binding("pageup", "move(0, -15)", show=False),
+        Binding("pagedown", "move(0, 15)", show=False),
+    ]
+
+    def __init__(self, atlas: Atlas, heading: str, hint: str, style: str) -> None:
+        super().__init__()
+        self._atlas = atlas
+        self._heading = heading
+        self._hint = hint
+        self._style = style
+
+    def compose(self) -> ComposeResult:
+        atlas = self._atlas
+        text = Text(no_wrap=True)
+        for number, line in enumerate(atlas.lines):
+            start = len(text)
+            text.append(line + "\n")
+            if atlas.y <= number < atlas.y + atlas.height:
+                text.stylize(self._style, start + atlas.x, start + atlas.x + atlas.width)
+        yield Static(self._heading, id="heading")
+        with ScrollableContainer(id="atlas", can_focus=False):
+            yield Static(text)
+        yield Static(self._hint, id="reading")
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self._center)
+
+    def _center(self) -> None:
+        """Put where the player is in the middle."""
+        window = self.query_one("#atlas", ScrollableContainer)
+        window.scroll_to(
+            self._atlas.x + (self._atlas.width - window.size.width) // 2,
+            self._atlas.y + (self._atlas.height - window.size.height) // 2,
+            animate=False,
+        )
+
+    def action_move(self, x: int, y: int) -> None:
+        """Move over the map."""
+        self.query_one("#atlas", ScrollableContainer).scroll_relative(
+            x, y, animate=False
+        )
+
+
 class FortressApp(App[None]):
     """Any world of fortress-engine, played in a terminal."""
 
@@ -212,6 +276,7 @@ class FortressApp(App[None]):
         player: list[str] | None = None,
         titles: bool = True,
         game: Game | None = None,
+        notes: Path | None = None,
     ) -> None:
         self._start = start
         self.game = game or start()
@@ -222,6 +287,7 @@ class FortressApp(App[None]):
         self.speaker = Speaker(skin, player)
         self.scene: Scene | None = None
         self._told = Told()
+        self._notes = notes
         self._titles = titles
         self._history = History()
         self._openings = openings(self.game.vocabulary)
@@ -235,11 +301,13 @@ class FortressApp(App[None]):
             ("f3", "debug", "key_debug"),
             ("f4", "theme", "key_theme"),
             ("f5", "sound", "key_sound"),
+            ("f6", "map", "map"),
             ("ctrl+n", "new_game", "key_new"),
             ("ctrl+q", "quit", "key_quit"),
         ):
             self._bindings.key_to_bindings.pop(key, None)  # Textual has its own
-            self.bind(key, action, description=self.words[label])
+            # What the engine says is not for whoever plays: its key is not told.
+            self.bind(key, action, description=self.words[label], show=key != "f3")
 
     # -- What there is ------------------------------------------------------
 
@@ -301,7 +369,9 @@ class FortressApp(App[None]):
             return
         self._history.add(command)
         asked = self._write(Line("command", f"> {command}"))
+        self._told.hear(self.game, [command])  # also where it is typed
         turn = self.game.play(command)
+        self._note(turn)
         self._recent.extend(turn.events)
         self._tell(turn, command)
         self.speaker.play(cues_for(self.skin, turn.events))
@@ -311,6 +381,14 @@ class FortressApp(App[None]):
             self._write(Line("system_message", self.words["over"]), self.skin.typed)
             event.input.disabled = True
         self._read_from(asked)
+
+    def _note(self, turn: Turn) -> None:
+        """Keep or recall what has been read, along with a saved game."""
+        for event in turn.events if self._notes is not None else ():
+            if event.type == GAME_SAVED:
+                keep(self._notes, str(event.payload["save_slot"]), self._told)
+            elif event.type == GAME_LOADED:
+                recall(self._notes, str(event.payload["save_slot"]), self._told)
 
     def _tell(self, turn: Turn, command: str = "") -> None:
         self._told.hear(self.game, [command, *(line.text for line in turn.lines)])
@@ -471,6 +549,18 @@ class FortressApp(App[None]):
         side = self.query_one("#side")
         side.display = not side.display and bool(self.skin.panels)
 
+    def action_map(self) -> None:
+        """Show the places known so far."""
+        if len(self.screen_stack) > 1:
+            return  # something goes before the game
+        self._type_all()  # the map does not get ahead of the story
+        self.push_screen(Map(
+            draw(self.game, self.skin, self._told),
+            self.words["map"],
+            self.words["moving"],
+            f"bold {self.skin.colors.accent}",
+        ))
+
     def action_debug(self) -> None:
         """Show or hide what the engine says to the interface."""
         debug = self.query_one("#debug")
@@ -530,8 +620,9 @@ def main(arguments: Sequence[str] | None = None) -> None:
     )
     args = parser.parse_args(arguments)
 
+    saves = args.saves or saves_of(Path(args.world).resolve().name)
+
     def start() -> Game:
-        saves = args.saves or saves_of(Path(args.world).resolve().name)
         return Game(args.world, saves=saves, seed=args.seed)
 
     print(f"{args.world}…", file=sys.stderr)  # a large world takes seconds
@@ -546,4 +637,5 @@ def main(arguments: Sequence[str] | None = None) -> None:
         player=None if args.mute else find_player(),
         titles=not args.no_titles,
         game=game,
+        notes=notes_of(saves),
     ).run()

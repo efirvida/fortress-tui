@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 from textual import events
-from textual.containers import VerticalScroll
+from textual.containers import ScrollableContainer, VerticalScroll
 from textual.widgets import Static
 
 from fortress_tui import app as module
-from fortress_tui.app import FortressApp, Reader, Title, main, saves_of
+from fortress_tui.app import FortressApp, Map, Reader, Title, main, saves_of
 from fortress_tui.game import Game, Line, Turn
 from fortress_tui.skin import Skin, load_skin
 from tests.conftest import DEMO, WALK
@@ -465,6 +465,57 @@ def test_the_panels_do_not_get_ahead_of_what_is_typed(monkeypatch):
         assert text(app, "#panel-things") == "Llave oxidada"
 
     run(steps, TYPED)
+
+
+def test_the_map(monkeypatch):
+    monkeypatch.setattr(module, "TYPING_PACE", 3600)
+
+    async def steps(app, pilot):
+        await order(app, pilot, "norte", "mirar", "oeste")
+        await pilot.press("f6")
+        await pilot.pause(0.1)
+        assert isinstance(app.screen, Map)
+        assert not app._untyped
+        app.action_map()  # only one
+        drawn = app.screen.query_one("#atlas Static", Static).render()
+        assert str(drawn).splitlines()[1].startswith("║Cocina")
+        assert len([s for s in drawn.spans if "bold" in str(s.style) or s.style.bold]) == 3
+        window = app.screen.query_one("#atlas", ScrollableContainer)
+        assert window.scroll_offset == (0, 0)
+        seen = []
+        for key in ("right", "down", "left", "up", "pagedown", "pageup"):
+            await pilot.press(key)
+            await pilot.pause(0.05)
+            seen.append(tuple(window.scroll_offset))
+        assert seen == [(8, 0), (8, 3), (0, 3), (0, 0), (0, window.max_scroll_y), (0, 0)]
+        await pilot.press("f6")
+        await pilot.pause()
+        assert len(app.screen_stack) == 1
+
+    run(steps, TYPED, size=(40, 10))
+
+
+def test_what_was_read_is_kept_with_the_game(tmp_path):
+    notes = tmp_path / "notes.json"
+
+    def start():
+        return Game(DEMO, seed=1, saves=tmp_path / "saves.db")
+
+    async def first(app, pilot):
+        await order(app, pilot, "norte", "mirar", "guardar")
+        assert notes.exists()
+
+    async def second(app, pilot):
+        await order(app, pilot, "cargar")
+        assert text(app, "#panel-exits") == "sur → Celda\neste → ?\noeste → ?"
+
+    async def without(app, pilot):
+        await order(app, pilot, "cargar")
+        assert text(app, "#panel-exits") == ""
+
+    run(first, game=start(), notes=notes)
+    run(second, game=start(), notes=notes)
+    run(without, game=start())
 
 
 def test_the_lists_of_the_story_are_marked(monkeypatch):
