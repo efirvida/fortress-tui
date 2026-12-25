@@ -28,6 +28,7 @@ fortress-tui ../fortaleza/worlds/zork
 | `--skin FILE` | Use this skin instead of the bundled one |
 | `--saves FILE` | Where games are saved (default: `~/.local/share/fortress-tui/`) |
 | `--seed N` | Repeat the luck of a game |
+| `--original` | Start in the original mode |
 | `--mute`, `--no-titles` | No sounds; no pages before the episodes |
 
 | Key | |
@@ -35,6 +36,7 @@ fortress-tui ../fortaleza/worlds/zork
 | `↑` `↓`, `Tab` | Earlier commands; finish the word being typed |
 | `PgUp` `PgDn` | Read back |
 | `F1` | The words this world understands |
+| `F7` | From the enriched mode to the original one, and back |
 | `F2` `F6` | Panels; the map of where you have been |
 | `F3` `F4` `F5` | What the engine says, theme, sound |
 | `Ctrl+N` `Ctrl+Q` | New game, quit |
@@ -54,6 +56,7 @@ side: right                 # or left
 panels: [place, things, carried, exits, map]   # which ones, in this order
 reveal: told                # panels name only what the texts told there; or `all`
 item: "  - "                # goes before each name in the lists of the story
+spaced: true                # blank lines around the place and the lists
 exits: visited              # only the ways already walked; `all` shows every one
 hidden: [some_thing_id]     # never named in the panels
 counters: {Score: score}    # flags of the world, in the top bar
@@ -65,6 +68,17 @@ titles:                     # pages before each episode
     - {text: "MY GAME", style: "bold red", play: thunder, seconds: 2}
 sounds: {…}
 cues: […]
+```
+
+**Two modes.** The *enriched* one is all of the above. The *original* one shows the game as it was when published: no panels, map, layout nor typing. What it still needs goes in `original`, with the same fields:
+
+```yaml
+original:
+  colors: {foreground: "#000000", background: "#aaaaaa"}
+  bar: false                # without the name and the counters
+  edge: "#555555 on #00aaaa"  # a band above and below, in this style
+  columns: 80
+  prompt: "►"
 ```
 
 The interface speaks the `language` of the world (English and Spanish so far; another falls back to English).

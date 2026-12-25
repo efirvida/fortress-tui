@@ -42,6 +42,8 @@ These are hard design constraints. Do NOT violate them:
 7. **Synchronous engine calls.** The only thread is the one that plays sounds.
 8. **Faithful to published games**: a skin gives a sound to a classic only where the original had one, and says where it was taken from.
 
+9. **What a classic did not have is for the enriched mode only.** Anything new must disappear in the original one (`PLAIN` in `skin.py`).
+
 ## Code conventions
 
 - **Code identifiers (classes, methods, variables) in English.** UI copy is internationalized (see i18n); never hardcode UI strings.

@@ -22,10 +22,15 @@ from fortress_tui.i18n import LABELS
 EVENTS = frozenset(name for group in EVENT_CATEGORIES.values() for name in group)
 
 #: How each kind of text looks; ``command`` is what the player types and
-#: ``heading`` a first line that names the place.
+#: ``heading`` a first line that is the name of the place and ``place`` that name
+#: within it; ``list`` what opens a list, of each ``thing`` and ``way``.
 STYLES: dict[str, str] = {
     "command": "bold cyan",
     "heading": "bold",
+    "place": "bold",
+    "list": "",
+    "thing": "bold",
+    "way": "bold",
     "error_output": "yellow",
     "system_message": "italic",
     "hint_given": "italic green",
@@ -140,6 +145,10 @@ class Page(_Strict):
     seconds: float = Field(default=2, gt=0)
 
 
+#: What the original mode takes away from every game.
+PLAIN: dict[str, Any] = {"panels": [], "item": "", "spaced": False, "typed": False, "extras": False}
+
+
 class Skin(_Strict):
     """How a game is shown."""
 
@@ -167,6 +176,21 @@ class Skin(_Strict):
     reveal: Literal["told", "all"] = "told"
     #: Goes before each name in a list of the story, such as some spaces.
     item: str = ""
+    #: Whether a blank line sets the place and the lists of a text apart.
+    spaced: bool = False
+    #: Whether there are panels, a map and the keys at the foot.
+    extras: bool = True
+    #: Whether the name of the game and the counters are on top.
+    bar: bool = True
+    #: Style of a band above and below, if there is one.
+    edge: str = ""
+    #: The most columns the game takes; 0 is all.
+    columns: int = Field(default=0, ge=0)
+    #: Goes before each command.
+    prompt: str = ">"
+    #: Fields of this skin with another value in the original mode, which shows
+    #: the game as it was when published.
+    original: dict[str, Any] = {}
     sounds: dict[str, list[Step]] = {}
     cues: list[Cue] = []
 
@@ -179,7 +203,7 @@ class Skin(_Strict):
             if kind not in EVENTS and kind not in STYLES:
                 raise ValueError(f"styles: unknown event '{kind}'")
         pages = [page for title in self.titles.values() for page in title]
-        for style in (*self.styles.values(), *(page.style for page in pages)):
+        for style in (self.edge, *self.styles.values(), *(page.style for page in pages)):
             try:
                 Style.parse(style)
             except StyleSyntaxError as exc:
@@ -195,6 +219,8 @@ class Skin(_Strict):
                 raise ValueError(f"unknown sound '{name}'")
         for name in self.sounds:
             self._check_sound(name, ())
+        if self.original:
+            self.as_original()  # tells what is wrong in it
         return self
 
     def _check_sound(self, name: str, within: tuple[str, ...]) -> None:
@@ -209,6 +235,11 @@ class Skin(_Strict):
     def style_of(self, kind: str) -> str:
         """Return how texts of *kind* look."""
         return self.styles.get(kind, STYLES.get(kind, ""))
+
+    def as_original(self) -> Skin:
+        """Return this skin for the original mode."""
+        own = self.model_dump(exclude_unset=True, exclude={"original"})
+        return Skin(**{**own, **PLAIN, **self.original})
 
     def way(self, passage: str) -> tuple[int, int] | None:
         """Return where a passage of that name points to, if anywhere."""

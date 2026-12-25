@@ -225,7 +225,7 @@ def test_help_tells_the_words_and_takes_no_turn():
         await pilot.press("f1")
         await pilot.pause()
         said = story(app)[-1]
-        assert said.startswith("Palabras que se entienden aquí: atravesar, cruzar, tomar, ")
+        assert said.startswith("Palabras que se entienden aquí:\natravesar, cruzar, tomar, ")
         assert said.endswith(", norte, sur, este, oeste.")
         assert app.game.session.state.turn_number == 0
 
@@ -518,18 +518,96 @@ def test_what_was_read_is_kept_with_the_game(tmp_path):
     run(without, game=start())
 
 
-def test_the_lists_of_the_story_are_marked(monkeypatch):
-    said = "Ves:\nLlave oxidada\nNorte\nNada más."
+SAID = "Estás en Celda.\nHúmeda.\nVes:\nLlave oxidada\nNorte\nNada más."
+
+
+@pytest.fixture
+def said(monkeypatch):
     play = Game.play
     monkeypatch.setattr(Game, "play", lambda game, command: (
-        play(game, command) and Turn((Line("action_output", said),))
+        play(game, command) and Turn((Line("action_output", SAID),))
     ))
 
+
+def test_a_text_is_laid_out_by_its_parts(said):
     async def steps(app, pilot):
         await order(app, pilot, "mirar")
-        assert story(app)[-1] == "Ves:\n  - Llave oxidada\n  - Norte\nNada más."
+        assert story(app)[-1] == (
+            "Estás en Celda.\n\nHúmeda.\n\n"
+            "Ves:\n  - Llave oxidada\n  - Norte\n\nNada más."
+        )
+        shown = list(app.query(module.Paragraph))[-1].dress(app.skin)
+        assert [
+            (shown.plain[span.start:span.end], str(span.style))
+            for span in shown.spans if str(span.style) != "none"
+        ] == [
+            ("Celda", "bold"), ("Ves:", "red"),
+            ("Llave oxidada", "green"), ("Norte", "blue"),
+        ]
 
-    run(steps, Skin(item="  - "))
+    run(steps, Skin(item="  - ", spaced=True, styles={
+        "list": "red", "thing": "green", "way": "blue"
+    }))
+
+
+def test_without_a_layout_a_text_is_as_told(said):
+    async def steps(app, pilot):
+        await order(app, pilot, "mirar")
+        assert story(app)[-1] == SAID
+
+    run(steps)
+
+
+def test_the_original_mode_and_back(said):
+    skin = Skin(
+        item="- ", spaced=True, counters={"Llaves": "llaves"},
+        original={"prompt": "$", "bar": False, "edge": "red", "columns": 60},
+    )
+
+    async def steps(app, pilot):
+        def on():
+            return [
+                name for name in ("#top", "#bar", "#side", "#prompt", "Footer", "#bottom")
+                if app.query_one(name).display
+            ]
+
+        await order(app, pilot, "mirar")
+        assert on() == ["#top", "#prompt", "#bottom"]
+        assert app.theme == "game-original"
+        assert app.query_one("#command").placeholder == ""
+        assert app.query_one("#middle").region.width == 60
+        assert app.query_one("#middle").region.x == 30
+        assert story(app)[-2:] == ["$ mirar", SAID]
+        assert text(app, "#top").startswith("▓▓▓")
+        await pilot.press("f6")
+        await pilot.press("f2")
+        assert len(app.screen_stack) == 1 and "#side" not in on()
+        await pilot.press("f7")
+        await pilot.pause()
+        assert on() == ["#bar", "#side", "Footer"]
+        assert app.theme == "game"
+        assert app.query_one("#command").placeholder == "¿Qué hace?"
+        assert app.query_one("#middle").region.width == 120
+        assert story(app)[-2] == "> mirar"
+        assert "- Norte" in story(app)[-1]
+        assert text(app, "#panel-things") == "Llave oxidada"
+        await pilot.press("f4", "f7")
+        await pilot.pause()
+        assert app.theme == "game-original"
+        app.push_screen(Reader("", "a letter", ""))
+        app.action_mode()  # not while something is on
+        assert app.theme == "game-original"
+
+    run(steps, skin, original=True)
+
+
+def test_in_the_original_mode_an_introduction_is_not_typed(letter):
+    async def steps(app, pilot):
+        assert on_paper(app) == lines(0, 37)
+        await pilot.press("x")
+        assert on_paper(app) == f"{lines(37, 50)}\n\nGood day."
+
+    run(steps, INTRODUCED, original=True)
 
 
 def test_the_end_is_typed_in_its_order(monkeypatch):
