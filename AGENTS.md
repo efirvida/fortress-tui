@@ -34,7 +34,7 @@ This gate applies to **every slice, phase, or continuation**, before asking the 
 These are hard design constraints. Do NOT violate them:
 
 1. **The UI listens to the engine, not the other way around.** The engine only plays the game and emits events. Sounds, colours and titles belong here, never in the engine or in a world.
-2. **What belongs to one game goes in its skin** (`src/fortress_tui/skins/<world_id>.yaml`). No code may ask which world is being played. If a skin cannot express something, extend `skin.py` with an optional field explained without naming any game.
+2. **What belongs to one game goes in its skin** (`tui/skin.yaml` in the folder of its world; games live in the `fortress-games` repository). No code may ask which world is being played. If a skin cannot express something, extend `skin.py` with an optional field explained without naming any game.
 3. **Only the public API of the engine**: no names starting with `_`, nothing from `fortress_engine.cli`.
 4. **The engine is authoritative.** Panels and map are computed from `WorldState` after each turn and remember nothing of the game; `Told` only knows which names the player has read, so that no panel gets ahead of the story. Only `execute_turn` changes the game.
 5. **The interface adds no words.** Everything typed goes to the engine; what is ours has a key.

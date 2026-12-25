@@ -8,7 +8,8 @@ Screen.plain { background: black; align-horizontal: center; }
 #prompt { width: 2; margin-left: 1; display: none; color: $accent; }
 #story { width: 1fr; scrollbar-size-vertical: 1; }
 /* Rows are whole and leave no gap: the picture is drawn row by row. */
-.line { width: 100%; height: auto; padding: 0 0 1 1; }
+.line { width: 100%; height: auto; padding: 0 2 1 1; }
+.plain .line { padding: 0 0 1 1; }
 #side { width: 32; height: 100%; overflow-y: auto; scrollbar-size-vertical: 1; }
 .panel {
     height: auto; padding: 0 1; background: $panel;

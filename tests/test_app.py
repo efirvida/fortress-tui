@@ -16,8 +16,9 @@ from textual.widgets import OptionList, Static
 from fortress_engine.engine.state import WorldState
 
 from fortress_tui import app as module
-from fortress_tui.app import FortressApp, Help, Map, Reader, Saves, Title, main, saves_of
+from fortress_tui.app import FortressApp, Help, Map, Paragraph, Reader, Saves, Title, main, saves_of
 from fortress_tui.game import Game, Line, Saved, Turn
+from fortress_tui.library import LibraryError
 from fortress_tui.skin import Skin, load_skin
 from tests.conftest import DEMO, WALK
 
@@ -745,6 +746,21 @@ def test_the_command_line(monkeypatch, tmp_path, capsys):
     assert [a.backdrop.way for a in seen] == ["tgp", "none"]
     assert saves_of("demo-5rooms") == tmp_path / ".local/share/fortress-tui/demo-5rooms.db"
     assert saves_of("demo-5rooms").parent.is_dir()
+    fetched = []
+
+    def find(name, shelf, again):
+        fetched.append((name, shelf, again))
+        if name == "cove":
+            raise LibraryError("no cove")
+        return DEMO if name == "demo" else Path(name)
+
+    monkeypatch.setattr(module, "find", find)
+    main(["demo", "--update"])
+    assert seen[-1].game.world_id == seen[0].game.world_id
+    with pytest.raises(SystemExit, match="^fortress-tui: no cove$"):
+        main(["cove"])
+    shelf = tmp_path / ".local/share/fortress-tui/games"
+    assert fetched == [("demo", shelf, True), ("cove", shelf, False)]
     with pytest.raises(SystemExit, match=r"^fortress-tui: world\.yaml not found at "):
         main([str(tmp_path)])
     with pytest.raises(SystemExit, match="^fortress-tui: .*No such file"):
@@ -984,6 +1000,20 @@ def test_the_picture_fills_the_window_behind_the_texts(illustrated):
         assert "".join(s.text for s in lines[window.y]).startswith("▀La fuga▀")
 
     run(steps, illustrated)
+
+
+def test_the_texts_do_not_touch_the_panels():
+    async def steps(app, pilot):
+        story = app.query_one("#story")
+        app._write(Line("system_message", "x " * 300))
+        await pilot.pause()
+        line = app.query(Paragraph).last()
+        assert story.scrollable_content_region.right - line.content_region.right == 2
+        await pilot.press("f7")  # as many columns as there were
+        await pilot.pause()
+        assert story.scrollable_content_region.right - line.content_region.right == 0
+
+    run(steps)
 
 
 def test_the_picture_moves_only_in_sight(illustrated):

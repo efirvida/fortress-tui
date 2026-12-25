@@ -12,20 +12,23 @@ Same program, two skins.
 
 ## Quickstart
 
-Python 3.11 or later.
+With [uv](https://docs.astral.sh/uv/) nothing else is needed, not even Python:
 
 ```bash
-pip install -e ".[dev]"
-fortress-tui worlds/demo-5rooms
+uv tool install git+https://github.com/efirvida/fortress-tui
+fortress-tui fortaleza      # or zork
+```
 
-# The worlds of the engine, from a copy of its repository:
-fortress-tui ../fortaleza/worlds/fortaleza
-fortress-tui ../fortaleza/worlds/zork
+The first time, the game is fetched from [fortress-games](https://github.com/efirvida/fortress-games) to `~/.local/share/fortress-tui/games/`, with its skin and its licence. A folder is played where it is:
+
+```bash
+fortress-tui worlds/demo-5rooms
 ```
 
 | Option | |
 |---|---|
-| `--skin FILE` | Use this skin instead of the bundled one |
+| `--update` | Fetch the game again |
+| `--skin FILE` | Use this skin instead of that of the game |
 | `--saves FILE` | Where games are saved (default: `~/.local/share/fortress-tui/`) |
 | `--seed N` | Repeat the luck of a game |
 | `--original` | Start in the original mode |
@@ -48,7 +51,7 @@ What can be typed (saving, undoing, asking for a hint…) is up to each world an
 
 ## Skins
 
-A skin is a YAML file with everything that belongs to one game. **A game brings its own** in `tui/skin.yaml`, inside the folder of its world, with its pictures beside it. The bundled ones are in [`src/fortress_tui/skins/`](src/fortress_tui/skins), named after the `world_id` of their world and found by it; [`demo_5rooms.yaml`](src/fortress_tui/skins/demo_5rooms.yaml) is a small one to copy. **Everything is optional**, and a mistake is reported with its reason before the game starts.
+A skin is a YAML file with everything that belongs to one game. **A game brings its own** in `tui/skin.yaml`, inside the folder of its world, with its pictures beside it. [`demo_5rooms.yaml`](src/fortress_tui/skins/demo_5rooms.yaml) is a small one to copy, bundled here and found by the `world_id` of its world. **Everything is optional**, and a mistake is reported with its reason before the game starts.
 
 ```yaml
 colors: {primary: "#aa0000", accent: "#ffff55", background: "#0a0a0a", panel: "#1a0a0a", foreground: "#c8c8c8", dark: true}
@@ -124,7 +127,9 @@ sounds:
 
 There are also `wave: [height, length, noise]` and `jitter`. They are played as square waves, like the speaker of an old PC, by whatever the system has: `pw-play`, `paplay`, `aplay`, `afplay`, `ffplay`, or Windows itself. Without any, the game is silent.
 
-### The bundled skins
+### Two examples
+
+They are in [fortress-games](https://github.com/efirvida/fortress-games), each in the `tui/` folder of its game:
 
 - **La Fortaleza** sounds as the 1995 program did, and only when it did: walking into a closed door, winning a part, dying, and the thunder of its title pages. The notes come from its Pascal source.
 - **Zork** is white on blue with the score and moves of its status line. The originals had no sound, so neither has this. Its panels do not list what is around nor the ways not walked yet, which would give puzzles away.
@@ -148,6 +153,8 @@ panels, map  the terminal  cues → notes → speakers
 | `scene.py` | What the panels show, computed from the state after each turn (`perceive`, `get_visible_edges`). Nothing of the game is remembered, so undoing and loading just work; only which names the player has read |
 | `skin.py` | Reads and checks skins |
 | `sound.py` | Which sounds, their waves, and playing them |
+| `pictures.py` | Pictures behind the text, as each terminal can |
+| `library.py` | Fetches games by name |
 | `atlas.py` | The large map |
 | `notes.py` | Keeps what was read next to each saved game |
 | `reading.py` | Long texts cut into pages |
@@ -163,11 +170,12 @@ Rules worth keeping in an interface of your own:
 ## Development
 
 ```bash
-pytest --cov=src/fortress_tui --cov-branch --cov-report=term-missing -q
+uv sync --extra dev
+uv run pytest --cov=src/fortress_tui --cov-branch --cov-report=term-missing -q
 ```
 
 Coverage must stay above 99%, statements and branches; see [AGENTS.md](AGENTS.md).
 
 ## License
 
-MIT (the engine it runs on is GPLv3), except `src/fortress_tui/skins/fortaleza.yaml`: its title pages and sounds are adapted from *La Fortaleza*, © 1992–2013 Miguel Cepero, GPLv3 or later. The screenshots show texts of that game and of Zork, © Microsoft, published under the MIT licence.
+MIT (the engine it runs on is GPLv3). Each game has its own licence. The screenshots show texts of *La Fortaleza*, © 1992–2013 Miguel Cepero, GPLv3 or later, and of Zork, © Microsoft, published under the MIT licence.

@@ -10,7 +10,7 @@ import pytest
 from fortress_engine.events.event_types import EngineEvent
 
 from fortress_tui import sound
-from fortress_tui.skin import Skin, load_skin
+from fortress_tui.skin import Skin
 from fortress_tui.sound import RATE, Speaker, cues_for, find_player, notes, render
 
 
@@ -18,17 +18,20 @@ def event(kind, **payload):
     return EngineEvent.create(kind, 1, payload)
 
 
-def test_fortaleza_sounds_when_the_original_did():
-    skin = load_skin("fortaleza")
-    closed = {"crossing": True, "gate_code": "text_closed"}
+def test_cues_look_inside_what_an_event_tells():
+    skin = Skin(sounds={name: [{"hz": 5, "ms": 1}] for name in ("bump", "end")}, cues=[
+        {"event": "error_output", "play": "bump",
+         "where": {"data.crossing": True, "data.gate_code": "closed"}},
+        {"event": "game_over", "where": {"reason": "player_death"}, "play": "end"},
+    ])
+    closed = {"crossing": True, "gate_code": "closed"}
     assert cues_for(skin, [
         event("error_output", error_code="blocked", data=closed),
         event("error_output", error_code="blocked", data={**closed, "crossing": False}),
         event("error_output", error_code="empty"),
-        event("episode_completed"),
         event("game_over", reason="player_quit"),
         event("game_over", reason="player_death"),
-    ]) == ["golpe", "victoria", "derrota"]
+    ]) == ["bump", "end"]
 
 
 def test_the_notes_of_each_kind_of_step():
