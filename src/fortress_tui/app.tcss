@@ -1,6 +1,7 @@
 Screen { background: $background; color: $foreground; }
 Screen.plain { background: black; align-horizontal: center; }
-#top, #bottom { height: 1; width: 100%; text-wrap: nowrap; }
+#top, #bottom { height: 1; width: 100%; background: black; color: $background; }
+#left, #right { height: 100%; width: 1; background: black; color: $background; }
 #bar { width: 100%; height: 1; background: $primary; color: $background; }
 #middle { height: 1fr; background: $background; }
 #order { height: auto; background: $background; }
@@ -15,6 +16,8 @@ Screen.plain { background: black; align-horizontal: center; }
 #debug { height: 9; background: $panel; overflow-y: auto; }
 #command { width: 1fr; background: $panel; border: tall $primary; }
 .plain #prompt { display: block; }
+.plain #story { scrollbar-size-vertical: 0; }
+.plain #order { padding: 0 1; }
 .plain #command { border: none; height: 1; padding: 0; background: $background; color: $accent; }
 #atlas { width: 100%; height: 1fr; }
 #atlas Static { width: auto; height: auto; }

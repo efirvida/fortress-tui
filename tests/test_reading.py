@@ -1,6 +1,6 @@
 """Long texts cut into pages."""
 
-from fortress_tui.reading import pages, same_place
+from fortress_tui.reading import pages, same_place, torn
 
 
 def test_a_short_text_is_one_page_and_an_empty_one_is_none():
@@ -26,3 +26,10 @@ def test_the_place_is_kept_when_the_pages_change():
     assert [same_place(old, n, new) for n in (0, 1)] == [0, 2]
     assert [same_place(new, n, old) for n in range(4)] == [0, 0, 1, 1]
     assert same_place([], 0, old) == 0
+
+
+def test_a_torn_edge_is_always_the_same():
+    edge = torn(200, "█", "▌▙", 3)
+    assert edge == torn(200, "█", "▌▙", 3) != torn(200, "█", "▌▙", 4)
+    assert set(edge) == set("█▌▙")
+    assert 90 < edge.count("█") < 150

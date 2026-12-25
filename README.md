@@ -76,7 +76,7 @@ cues: […]
 original:
   colors: {foreground: "#000000", background: "#aaaaaa"}
   bar: false                # without the name and the counters
-  edge: "#555555 on #00aaaa"  # a band above and below, in this style
+  paper: true               # on a sheet of torn paper
   columns: 80
   prompt: "►"
 ```

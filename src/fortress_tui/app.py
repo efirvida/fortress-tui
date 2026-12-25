@@ -35,7 +35,7 @@ from fortress_tui.atlas import Atlas, draw
 from fortress_tui.game import Game, GameError, Line, Turn
 from fortress_tui.i18n import labels
 from fortress_tui.notes import keep, notes_of, recall
-from fortress_tui.reading import pages, same_place
+from fortress_tui.reading import pages, same_place, torn
 from fortress_tui.scene import Scene, Told, look, parts, same
 from fortress_tui.skin import Page, Skin, SkinError, load_skin
 from fortress_tui.sound import Speaker, cues_for, find_player
@@ -44,6 +44,13 @@ from fortress_tui.words import History, complete, names_in, openings
 #: Texts kept on screen; older ones are dropped so that long games stay quick.
 KEPT_TEXTS = 400
 KEPT_EVENTS = 40
+#: The edges of the paper: 0 across or a seed down, whole and torn characters.
+EDGES = {
+    "#top": (0, "▄", "▄▟▙▗▖"),
+    "#bottom": (0, "▀", "▀▜▛▝▘"),
+    "#left": (1, "█", "▐▐▟▜"),
+    "#right": (2, "█", "▌▌▙▛"),
+}
 #: Narrower than this, the panels would not leave 78 columns to the text.
 ROOMY = 112
 #: Columns of a page to read, seconds between strokes, and letters in each.
@@ -379,7 +386,10 @@ class FortressApp(App[None]):
         yield Static(id="top")
         yield Static(id="bar")
         yield Horizontal(
-            *(middle if rich.side == "right" else middle[::-1]), id="middle"
+            Static(id="left"),
+            *(middle if rich.side == "right" else middle[::-1]),
+            Static(id="right"),
+            id="middle",
         )
         yield Static(id="debug")
         yield Horizontal(
@@ -430,10 +440,11 @@ class FortressApp(App[None]):
         self.query_one("#bar").display = skin.bar
         self.query_one(Footer).display = skin.extras
         self.query_one("#prompt", Static).update(Text(skin.prompt))
-        for edge in ("#top", "#bottom"):
-            band = self.query_one(edge, Static)
-            band.display = bool(skin.edge)
-            band.update(Text("▓" * 500, style=Style.parse(skin.edge), no_wrap=True))
+        for name, (length, whole, bitten) in EDGES.items():
+            edge = self.query_one(name, Static)
+            edge.display = skin.paper
+            cut = torn(500, whole, bitten, seed=length)
+            edge.update(Text("\n".join(cut) if length else cut, no_wrap=True))
         for part in ("#top", "#bar", "#middle", "#order", "#bottom"):
             self.query_one(part).styles.max_width = skin.columns or None
         self._make_room(self.size.width)

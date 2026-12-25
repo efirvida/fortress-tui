@@ -182,8 +182,8 @@ class Skin(_Strict):
     extras: bool = True
     #: Whether the name of the game and the counters are on top.
     bar: bool = True
-    #: Style of a band above and below, if there is one.
-    edge: str = ""
+    #: Whether the text is on a sheet of torn paper.
+    paper: bool = False
     #: The most columns the game takes; 0 is all.
     columns: int = Field(default=0, ge=0)
     #: Goes before each command.
@@ -203,7 +203,7 @@ class Skin(_Strict):
             if kind not in EVENTS and kind not in STYLES:
                 raise ValueError(f"styles: unknown event '{kind}'")
         pages = [page for title in self.titles.values() for page in title]
-        for style in (self.edge, *self.styles.values(), *(page.style for page in pages)):
+        for style in (*self.styles.values(), *(page.style for page in pages)):
             try:
                 Style.parse(style)
             except StyleSyntaxError as exc:

@@ -1,7 +1,8 @@
-"""A long text cut into pages that fit the screen, so nobody has to scroll."""
+"""Pages: a long text cut to fit the screen, and the paper it may be on."""
 
 from __future__ import annotations
 
+from random import Random
 from textwrap import wrap
 
 
@@ -19,6 +20,15 @@ def pages(text: str, width: int, height: int) -> list[str]:
             found.append(page)
         lines = lines[cut:]
     return found
+
+
+def torn(length: int, whole: str, bitten: str, seed: int) -> str:
+    """Return a torn edge: characters of *whole*, here and there of *bitten*."""
+    chance = Random(seed)
+    return "".join(
+        chance.choice(bitten if chance.random() < 0.4 else whole)
+        for _ in range(length)
+    )
 
 
 def same_place(old: list[str], number: int, new: list[str]) -> int:
