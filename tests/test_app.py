@@ -561,7 +561,7 @@ def test_without_a_layout_a_text_is_as_told(said):
 def test_the_original_mode_and_back(said):
     skin = Skin(
         item="- ", spaced=True, counters={"Llaves": "llaves"},
-        original={"prompt": "$", "bar": False, "edge": "red", "columns": 60},
+        original={"prompt": "$", "bar": False, "paper": True, "columns": 60},
     )
 
     async def steps(app, pilot):
@@ -578,7 +578,10 @@ def test_the_original_mode_and_back(said):
         assert app.query_one("#middle").region.width == 60
         assert app.query_one("#middle").region.x == 30
         assert story(app)[-2:] == ["$ mirar", SAID]
-        assert text(app, "#top").startswith("▓▓▓")
+        assert set(text(app, "#top")) == set("▄▟▙▗▖")
+        assert set(text(app, "#left")) == set("█▐▟▜\n")
+        assert app.query_one("#left").region.x == 30
+        assert app.query_one("#right").region.right == 90
         await pilot.press("f6")
         await pilot.press("f2")
         assert len(app.screen_stack) == 1 and "#side" not in on()
