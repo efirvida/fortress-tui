@@ -36,7 +36,10 @@ def run(steps, skin=None, size=ROOMY, **options):
         said = []
         app.speaker.play = said.extend
         app.said = said
-        app.NOTIFICATION_TIMEOUT = 3600  # however slow the machine is
+        # They go away after some seconds, and the machine may be slow.
+        app.noticed = []
+        notify = app.notify
+        app.notify = lambda said, **how: app.noticed.append(said) or notify(said, **how)
         async with app.run_test(size=size) as pilot:
             await pilot.pause()
             await steps(app, pilot)
@@ -380,7 +383,7 @@ def test_muting():
         await pilot.press("f5")
         assert not app.speaker.muted
         await pilot.pause()
-        assert [n.message for n in app._notifications] == ["Sin sonido", "Con sonido"]
+        assert notices(app) == ["Sin sonido", "Con sonido"]
 
     run(steps, player=["play"])
 
@@ -389,7 +392,7 @@ def test_muting_what_cannot_sound():
     async def steps(app, pilot):
         await pilot.press("f5")
         await pilot.pause()
-        assert [n.message for n in app._notifications] == [
+        assert notices(app) == [
             "No hay ningún programa que reproduzca sonidos"
         ]
 
@@ -959,7 +962,7 @@ def shown(app):
 
 
 def notices(app):
-    return [notice.message for notice in app._notifications]
+    return app.noticed
 
 
 def test_the_picture_follows_what_there_is(illustrated):
