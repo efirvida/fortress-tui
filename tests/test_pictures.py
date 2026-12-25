@@ -261,11 +261,11 @@ def written(strip):
 
 def test_sixels_go_under_the_letters(film, encoded):
     made = backdrop("sixel", film)
-    # The pieces with some cell without text, and the letters over them.
+    # The row, if some cell has no text, and the letters over it.
     assert written(behind(made, line(" go  on"), y=1)) == (
-        "[4;4H<8>[4;12H<8>[4;20H<4>[4;5Hgo[4;9Hon[4;24H"
+        "[4;4H<20>[4;5Hgo[4;9Hon[4;24H"
     )
-    assert written(behind(made, line("go"), y=2)) == "[5;4H<8>[5;12H<8>[5;20H<4>[5;4Hgo[5;24H"
+    assert written(behind(made, line("go"), y=2)) == "[5;4H<20>[5;4Hgo[5;24H"
     assert written(behind(made, line("x" * 20), y=3)) == "[6;4H" + "x" * 20 + "[6;24H"
 
 
@@ -274,18 +274,18 @@ def test_only_what_changes_is_sent_again(film, encoded):
     behind(made, line("go"), y=1)
     assert written(behind(made, line("go"), y=1)) == "[4;24H"
     assert written(behind(made, line("go on"), y=1)) == "[4;6H on[4;24H"
-    assert encoded == [8, 8, 4]
-    # Where a letter goes away that piece comes back, with its other letters.
-    assert written(behind(made, line("go"), y=1)) == "[4;4H<8>[4;4Hgo[4;24H"
+    assert encoded == [20]
+    # Where a letter goes away the row comes back, with its other letters.
+    assert written(behind(made, line("go"), y=1)) == "[4;4H<20>[4;4Hgo[4;24H"
     made.begin_again()
-    assert written(behind(made, line("go"), y=1)) == "[4;4H<8>[4;12H<8>[4;20H<4>[4;4Hgo[4;24H"
-    assert encoded == [8, 8, 4]  # what was encoded is kept
+    assert written(behind(made, line("go"), y=1)) == "[4;4H<20>[4;4Hgo[4;24H"
+    assert encoded == [20]  # what was encoded is kept
     made.fit(Size(20, 5), BLACK)
-    assert written(behind(made, line("go"), y=1)) == "[4;4H<8>[4;12H<8>[4;20H<4>[4;4Hgo[4;24H"
-    assert encoded == [8, 8, 4] * 2
+    assert written(behind(made, line("go"), y=1)) == "[4;4H<20>[4;4Hgo[4;24H"
+    assert encoded == [20] * 2
 
 
-def test_only_the_pieces_that_melt_are_sent(film, blue, encoded):
+def test_a_row_that_melts_is_sent_once(film, blue, encoded):
     made = backdrop("sixel", film)
     behind(made, line("go"), y=1)
     made.show(blue)
@@ -293,26 +293,40 @@ def test_only_the_pieces_that_melt_are_sent(film, blue, encoded):
     sent = ""
     while made.melt():
         sent += written(behind(made, line("go"), y=1))
-    # Each piece goes through the mixture of both.
-    assert sorted(encoded) == [4] * 3 + [8] * 6
-    assert re.findall("<.>", sent) == ["<8>", "<8>", "<8>", "<8>", "<4>", "<4>"]
-    assert sent.count("go") == 2  # over its piece, each time
+    # Whole and at once, with nothing between both pictures.
+    assert encoded == [20, 20]
+    assert sent == "[4;24H" * 2 + "[4;4H<20>[4;4Hgo[4;24H" + "[4;24H" * 7
+    assert made._between is None
 
 
-def test_a_wide_letter_between_two_pieces_is_written_again(film, encoded):
+def test_the_rows_of_sixels_melt_from_the_top_down(film, blue, encoded):
+    made = backdrop("sixel", film)
+    behind(made, line("go"))
+    made.show(blue)
+    rows = made._cells.height
+    new = []
+    while made.melt():
+        new.append([y for y in range(rows) if made._row(y)[0] is made._sheets[0]])
+    assert rows == 4
+    assert new == [
+        [0], [0], [0, 1], [0, 1], [0, 1, 2], [0, 1, 2], *[[0, 1, 2, 3]] * 4,
+    ]
+
+
+def test_what_is_written_over_a_row_sent_again_is_too(film, encoded):
     made = backdrop("sixel", film)
     text = "x" * 7 + "世" + "x" * 9
     behind(made, Strip([Segment(text + "xx")], 20))
     drawn = written(behind(made, Strip([Segment(text + "  ")], 20)))
-    assert drawn == "[3;20H<4>[3;20Hxx[3;24H"
+    assert drawn == "[3;4H<20>[3;4H" + text + "[3;24H"
     drawn = written(behind(made, Strip([Segment("  " + text[2:] + "  ")], 20)))
-    assert drawn == "[3;4H<8>[3;6Hxxxxx世[3;24H"
+    assert drawn == "[3;4H<20>[3;6H" + text[2:] + "[3;24H"
 
 
 def test_wide_letters_take_two_columns_over_sixels(film, encoded):
     strip = Strip([Segment("世 x" + " " * 16)], 20)
     drawn = written(behind(backdrop("sixel", film), strip))
-    assert drawn == "[3;4H<8>[3;12H<8>[3;20H<4>[3;4H世 x[3;24H"
+    assert drawn == "[3;4H<20>[3;4H世 x[3;24H"
 
 
 def test_under_something_else_sixels_give_way_to_cells(film, encoded):
@@ -321,7 +335,7 @@ def test_under_something_else_sixels_give_way_to_cells(film, encoded):
     assert behind(made, line("go"), y=1, alone=False).text == "go" + "▀" * 18
     assert behind(made, line("go", 9), y=1).text == "go" + "▀" * 7
     # And then the whole row is sent again.
-    assert written(behind(made, line("go"), y=1)) == "[4;4H<8>[4;12H<8>[4;20H<4>[4;4Hgo[4;24H"
+    assert written(behind(made, line("go"), y=1)) == "[4;4H<20>[4;4Hgo[4;24H"
 
 
 def test_sixels_do_not_move(film, encoded):
@@ -333,7 +347,7 @@ def test_sixels_do_not_move(film, encoded):
 
 def test_a_real_sixel_says_its_height(film):
     drawn = behind(backdrop("sixel", film), line("")).text
-    assert '"1;1;80;20#0;2;' in drawn
+    assert '"1;1;200;20#0;2;' in drawn
 
 
 def test_a_piece_of_sixels_is_the_picture():

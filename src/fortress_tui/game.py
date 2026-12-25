@@ -71,7 +71,13 @@ class Game:
         *,
         saves: Path | None = None,
         seed: int | None = None,
+        cache: Path | None = None,
     ) -> None:
+        """Start the world in the folder *world*.
+
+        *cache* is a folder of one's own where the engine keeps each episode
+        as read, so that a large world starts in a moment the next time.
+        """
         self._lines: list[Line] = []
         self._events: list[EngineEvent] = []
         self._untold: list[str] = []
@@ -84,6 +90,7 @@ class Game:
                 output=self._untold.append,
                 repository=SQLiteWorldStateRepository(saves) if saves else None,
                 seed=secrets.randbits(32) if seed is None else seed,
+                cache=cache,
             )
             self.vocabulary = EntityLoader(str(world)).load_vocabulary()
         except (OSError, ValueError, TypeError, PluginNotFoundError, RepositoryError) as exc:

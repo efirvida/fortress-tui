@@ -213,6 +213,9 @@ class Skin(_Strict):
     spaced: bool = False
     #: Whether there are panels, a map and the keys at the foot.
     extras: bool = True
+    #: Whether the places known are drawn, in a panel and with its key.  A game
+    #: that asks whoever plays to draw them says no.
+    map: bool = True
     #: Whether the name of the game and the counters are on top.
     bar: bool = True
     #: Whether the text is on a sheet of torn paper.
@@ -241,6 +244,8 @@ class Skin(_Strict):
 
     @model_validator(mode="after")
     def _everything_exists(self) -> Skin:
+        if not self.map:
+            self.panels = [name for name in self.panels if name != "map"]
         for label in self.labels:
             if label not in LABELS:
                 raise ValueError(f"unknown label '{label}'")

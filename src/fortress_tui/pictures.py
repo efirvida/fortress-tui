@@ -37,8 +37,10 @@ VEIL = (70, 225)
 STRETCH = 1.35
 #: A picture melts into the next one in so many steps.
 STEPS = 10
-#: Columns of the pieces that sixels are sent in.
-TILE = 8
+#: Columns of the pieces that sixels are sent in: a whole row.  A terminal keeps
+#: each piece as a picture of its own, and with a thousand of them every key
+#: typed takes it seconds.
+TILE = 1000
 #: The least contrast of a letter with what is behind (WCAG 2, level AAA).
 CONTRAST = 7
 #: Colours of a picture made of sixels, and of one seen only for a moment.
@@ -334,15 +336,18 @@ class Backdrop:
         sheet = self._sheets[self._at]
         if self._leaving is None:
             return [sheet] * columns
+        if self.way == "sixel":
+            # A row is sent once, whole, from the top down: nothing in between.
+            new = self._step > int(y / rows * (STEPS - 1))
+            return [sheet if new else self._leaving] * columns
         if self._between is None and not self._late:
             self._between = self._leaving.halfway(sheet)
         middle = self._leaving if self._late else self._between
         stages = (self._leaving, middle, sheet)
         # From one side to the other, a little later the lower it is.
-        wide = TILE if self.way == "sixel" else 1
         seen = []
         for x in range(columns):
-            far = 0.8 * (x // wide * wide) / columns + 0.2 * y / rows
+            far = 0.8 * x / columns + 0.2 * y / rows
             stage = self._step - int(far * (STEPS - 1))
             seen.append(stages[max(0, min(stage, 2))])
         return seen
