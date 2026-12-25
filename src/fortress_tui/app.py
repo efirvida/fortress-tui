@@ -8,6 +8,7 @@ from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from rich.style import Style
@@ -66,6 +67,8 @@ PAPER = 80
 TYPING_PACE = 1 / 30
 #: Seconds each frame of a picture is seen.
 PICTURE_PACE = 0.16
+#: Seconds between the steps of a picture that melts into another.
+MELTING_PACE = 0.08
 TYPED_AT_ONCE = 4
 #: The theme of the game, enriched and original.
 OWN_THEMES = ("game", "game-original")
@@ -170,8 +173,14 @@ class Story(VerticalScroll):
         # The texts, one after another and as wide as this, cover all but the end.
         told = self.children[-1].region.bottom if self.children else 0
         bare = max(0, min(told - self.region.y - crop.y, len(lines)))
+        # The bar is drawn on its own over the last column.
+        wide = self.scrollable_content_region.width - crop.x
         rest = Region(crop.x, crop.y + bare, crop.width, crop.height - bare)
-        return lines[:bare] + self.illustrate(self, rest, lines[bare:])
+        drawn = self.illustrate(self, rest, [line.crop(0, wide) for line in lines[bare:]])
+        return lines[:bare] + [
+            Strip.join((line, whole.crop(wide)))
+            for line, whole in zip(drawn, lines[bare:])
+        ]
 
     def illustrate(self, widget: Widget, crop: Region, lines: list[Strip]) -> list[Strip]:
         """Put the picture behind the *lines* of a *widget* in this window."""
@@ -469,6 +478,8 @@ class FortressApp(App[None]):
         self._told = Told()
         self._notes = notes
         self.backdrop = Backdrop(pictures)
+        #: When the picture was last given the chance to melt.
+        self._melted = monotonic()
         self._way_told = pictures in ("sixel", "tgp")  # nothing to warn about
         self._pictured = True
         self._titles = titles
@@ -544,6 +555,7 @@ class FortressApp(App[None]):
         if self._skins[0].typed or self._skins[1].typed:
             self.set_interval(TYPING_PACE, self._type)
         self.set_interval(PICTURE_PACE, self._move_picture)
+        self.set_interval(MELTING_PACE, self._melt_picture)
         self._begin()
 
     def on_resize(self, event: events.Resize) -> None:
@@ -566,6 +578,14 @@ class FortressApp(App[None]):
     def _move_picture(self) -> None:
         """Go to the next frame of the picture, if it is in sight."""
         if len(self.screen_stack) == 1 and self.backdrop.turn():
+            self.query_one(Story).refresh()
+
+    def _melt_picture(self) -> None:
+        """Let more of the picture of a new place through, if it is in sight."""
+        now = monotonic()
+        late = now - self._melted > 2 * MELTING_PACE
+        self._melted = now
+        if len(self.screen_stack) == 1 and self.backdrop.melt(late):
             self.query_one(Story).refresh()
 
     @property

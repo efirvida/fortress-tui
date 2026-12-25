@@ -6,7 +6,8 @@ Screen.plain { background: black; align-horizontal: center; }
 #middle { height: 1fr; background: $background; }
 #order { height: auto; background: $background; }
 #prompt { width: 2; margin-left: 1; display: none; color: $accent; }
-#story { width: 1fr; scrollbar-size-vertical: 1; }
+/* The bar has its place from the beginning: the picture is not laid again. */
+#story { width: 1fr; scrollbar-size-vertical: 1; overflow-y: scroll; }
 /* Rows are whole and leave no gap: the picture is drawn row by row. */
 .line { width: 100%; height: auto; padding: 0 2 1 1; }
 .plain .line { padding: 0 0 1 1; }
