@@ -9,8 +9,8 @@ from textual.containers import VerticalScroll
 from textual.widgets import Static
 
 from fortress_tui import app as module
-from fortress_tui.app import FortressApp, Title, main, saves_of
-from fortress_tui.game import Game
+from fortress_tui.app import FortressApp, Reader, Title, main, saves_of
+from fortress_tui.game import Game, Line, Turn
 from fortress_tui.skin import Skin, load_skin
 from tests.conftest import DEMO, WALK
 
@@ -296,6 +296,42 @@ def test_each_page_is_turned_once():
         assert title._page == 0
 
     run(steps, TITLES, titles=True)
+
+
+LETTER = "\n".join(f"line {n}" for n in range(80))
+
+
+def test_an_introduction_has_its_own_screen(monkeypatch):
+    monkeypatch.setattr(
+        Game, "opening", Turn((Line("episode_started", f"Act I\n{LETTER}\n\nGood day."),)),
+        raising=False,
+    )
+    monkeypatch.setattr(Game, "__setattr__", lambda self, name, value: (
+        None if name == "opening" else object.__setattr__(self, name, value)
+    ))
+
+    async def steps(app, pilot):
+        assert isinstance(app.screen, Title)
+        await pilot.press("x")
+        await pilot.pause(0.3)
+        assert isinstance(app.screen, Reader)
+        app.action_help()  # nothing of the game answers yet
+        page = app.screen.query_one("#text", VerticalScroll)
+        assert str(page.query_one(Static).render()) == f"Act I\n{LETTER}\n\nGood day."
+        seen = []
+        for key in ("down", "up", "pagedown", "pageup", "end", "home"):
+            await pilot.press(key)
+            await pilot.pause(0.05)
+            seen.append(page.scroll_y)
+        assert seen[0] == 1 and seen[1] == 0 and seen[2] > 10
+        assert (seen[3], seen[4], seen[5]) == (0, page.max_scroll_y, 0)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert story(app) == ["Good day."]
+        await order(app, pilot, "norte")
+        assert story(app)[-1] == "Entras en Pasillo."
+
+    run(steps, TITLES.model_copy(update={"introduction": True}), titles=True)
 
 
 def test_a_new_episode_shows_its_title():

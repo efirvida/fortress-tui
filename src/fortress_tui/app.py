@@ -123,6 +123,36 @@ class Title(ModalScreen[None]):
             self.set_timer(page.seconds, lambda: self._turn(number + 1))
 
 
+class Reader(ModalScreen[None]):
+    """A long text on a screen of its own, read at one's pace."""
+
+    BINDINGS = [
+        Binding("escape,enter,space", "dismiss", show=False),
+        Binding("up", "read('scroll_up')", show=False),
+        Binding("down", "read('scroll_down')", show=False),
+        Binding("pageup", "read('scroll_page_up')", show=False),
+        Binding("pagedown", "read('scroll_page_down')", show=False),
+        Binding("home", "read('scroll_home')", show=False),
+        Binding("end", "read('scroll_end')", show=False),
+    ]
+
+    def __init__(self, heading: str, text: str, hint: str) -> None:
+        super().__init__()
+        self._heading = heading
+        self._text = text
+        self._hint = hint
+
+    def compose(self) -> ComposeResult:
+        yield Static(self._heading, id="heading")
+        with VerticalScroll(id="text", can_focus=False):
+            yield Static(Text(self._text))
+        yield Static(self._hint, id="reading")
+
+    def action_read(self, move: str) -> None:
+        """Move the text as *move* says."""
+        getattr(self.query_one("#text", VerticalScroll), move)(animate=False)
+
+
 class FortressApp(App[None]):
     """Any world of fortress-engine, played in a terminal."""
 
@@ -208,7 +238,7 @@ class FortressApp(App[None]):
         command.placeholder = self.game.question or self.words["question"]
         command.focus()
         self._tell(self.game.opening)
-        self._show_title()
+        self._present(self.game.opening)
 
     # -- What happens -------------------------------------------------------
 
@@ -225,7 +255,7 @@ class FortressApp(App[None]):
         self._tell(turn)
         self.speaker.play(cues_for(self.skin, turn.events))
         if any(e.type == EPISODE_STARTED for e in turn.events):
-            self._show_title()
+            self._present(turn)
         if self.game.is_over:
             self._write(Line("system_message", self.words["over"]))
             event.input.disabled = True
@@ -234,6 +264,8 @@ class FortressApp(App[None]):
     def _tell(self, turn: Turn) -> None:
         self.scene = look(self.game, self.skin)
         for line in turn.lines:
+            if self.skin.introduction and line.kind == EPISODE_STARTED:
+                line = Line(line.kind, line.text.strip().rpartition("\n\n")[2])
             self._write(line)
         self._refresh_panels(self.scene)
 
@@ -259,7 +291,14 @@ class FortressApp(App[None]):
             story.scroll_to_widget, line, animate=False, top=True, force=True
         )
 
-    def _show_title(self) -> None:
+    def _present(self, turn: Turn) -> None:
+        """Show what goes before an episode: its title, then its introduction."""
+        told = [line.text for line in turn.lines if line.kind == EPISODE_STARTED]
+        # What is on top is seen first.
+        if self.skin.introduction and told:
+            self.push_screen(Reader(
+                self.words["introduction"], "\n\n".join(told), self.words["reading"]
+            ))
         pages = self.skin.titles.get(self.game.episode_id, [])
         if self._titles and pages:
             self.push_screen(Title(pages, self.speaker, self.words["any_key"]))
@@ -321,8 +360,8 @@ class FortressApp(App[None]):
 
     def action_help(self) -> None:
         """Tell the words of the world; no turn goes by."""
-        if isinstance(self.screen, Title):
-            return
+        if len(self.screen_stack) > 1:
+            return  # something goes before the game
         self._read_from(self._write(Line(
             "system_message",
             self.words["help"].replace("{words}", ", ".join(self._openings)),
@@ -353,8 +392,8 @@ class FortressApp(App[None]):
 
     def action_new_game(self) -> None:
         """Start again from the beginning."""
-        if isinstance(self.screen, Title):
-            return
+        if len(self.screen_stack) > 1:
+            return  # something goes before the game
         self.speaker.hush()
         self.game = self._start()
         self._recent.clear()

@@ -10,6 +10,10 @@ Horizontal { height: 1fr; }
 }
 #debug { height: 9; background: $panel; overflow-y: auto; }
 #command { background: $panel; border: tall $primary; }
+Reader { align: center middle; background: $background; }
+#heading, #reading { width: 100%; height: 1; text-align: center; background: $primary; color: $background; }
+#text { width: 80; max-width: 100%; height: 1fr; padding: 1 0 0 1; scrollbar-size-vertical: 1; }
+#text Static { width: 100%; height: auto; }
 Title { align: center middle; background: $background; }
 #page { width: 100%; content-align: center middle; text-align: center; height: 1fr; }
 #hint { width: 100%; text-align: center; color: $foreground 50%; height: 1; }
