@@ -39,6 +39,7 @@ fortress-tui ../fortaleza/worlds/zork
 | `F7` | From the enriched mode to the original one, and back |
 | `F2` `F6` | Panels; the map of where you have been |
 | `F3` `F4` `F5` | What the engine says, theme, sound |
+| `Ctrl+S` `Ctrl+L` | Save the game; load it, also after dying |
 | `Ctrl+N` `Ctrl+Q` | New game, quit |
 
 What can be typed (saving, undoing, asking for a hint…) is up to each world and its vocabulary: the interface adds no words. The panels need 112 columns; in a narrower terminal they start hidden.

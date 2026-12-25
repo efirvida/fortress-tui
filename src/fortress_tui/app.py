@@ -361,6 +361,9 @@ class FortressApp(App[None]):
         # Shown at the foot, so they speak the language of the world.
         for key, action, label in (
             ("f1", "help", "key_help"),
+            ("ctrl+s", "save", "key_save"),
+            ("ctrl+l", "load", "key_load"),
+            ("ctrl+q", "quit", "key_quit"),
             ("f2", "panels", "key_panels"),
             ("f3", "debug", "key_debug"),
             ("f4", "theme", "key_theme"),
@@ -368,7 +371,6 @@ class FortressApp(App[None]):
             ("f6", "map", "map"),
             ("f7", "mode", "key_mode"),
             ("ctrl+n", "new_game", "key_new"),
-            ("ctrl+q", "quit", "key_quit"),
         ):
             self._bindings.key_to_bindings.pop(key, None)  # Textual has its own
             # What the engine says is not for whoever plays: its key is not told.
@@ -475,7 +477,10 @@ class FortressApp(App[None]):
         self._history.add(command)
         asked = self._write(Line("command", command))
         self._told.hear(self.game, [command])  # also where it is typed
-        turn = self.game.play(command)
+        self._follow(self.game.play(command), command, asked)
+
+    def _follow(self, turn: Turn, command: str = "", asked: Static | None = None) -> None:
+        """Show everything that came of a turn, and leave in sight what was *asked*."""
         self._note(turn)
         self._recent.extend(turn.events)
         self._tell(turn, command)
@@ -484,8 +489,8 @@ class FortressApp(App[None]):
             self._present(turn)
         if self.game.is_over:
             self._write(Line("system_message", self.words["over"]), self.skin.typed)
-            event.input.disabled = True
-        self._read_from(asked)
+        self.query_one(CommandInput).disabled = self.game.is_over
+        self._read_from(asked or self.query(Paragraph).last())
 
     def _note(self, turn: Turn) -> None:
         """Keep or recall what has been read, along with a saved game."""
@@ -701,6 +706,21 @@ class FortressApp(App[None]):
         self.speaker.muted = not self.speaker.muted
         self.speaker.hush()
         self.notify(self.words["sound_off" if self.speaker.muted else "sound_on"])
+
+    def action_save(self) -> None:
+        """Keep the game."""
+        if len(self.screen_stack) > 1 or self.game.is_over:
+            return  # there is nothing to keep
+        self._type_all()
+        self._follow(self.game.save())
+
+    def action_load(self) -> None:
+        """Go on with the game kept."""
+        if len(self.screen_stack) > 1:
+            return  # something goes before the game
+        self._type_all()
+        self._follow(self.game.load())
+        self.query_one(CommandInput).focus()
 
     def action_new_game(self) -> None:
         """Start again from the beginning."""

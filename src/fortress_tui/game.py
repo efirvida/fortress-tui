@@ -29,6 +29,10 @@ class GameError(Exception):
     """The world cannot be played; the message says why."""
 
 
+#: Where the engine saves when no slot is named.
+SLOT = "1"
+
+
 @dataclass(frozen=True)
 class Line:
     """A text for the player and the type of the event it comes from."""
@@ -123,6 +127,22 @@ class Game:
         ):
             self._ending = None
             orchestrator.offer_undo()
+        return self._told()
+
+    def save(self) -> Turn:
+        """Keep the game where the world does when no slot is named."""
+        if not self.is_over:
+            self.session.orchestrator.save_game(SLOT)
+        return self._told()
+
+    def load(self) -> Turn:
+        """Go on with the game kept, even once this one is over."""
+        if self.session.orchestrator.load_game(SLOT):
+            self._ending = None
+        return self._told()
+
+    def _told(self) -> Turn:
+        """Return what has come of the engine since the last time."""
         turn = Turn(tuple(self._lines), tuple(self._events))
         self._lines.clear()
         self._events.clear()
