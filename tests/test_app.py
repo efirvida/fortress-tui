@@ -47,6 +47,7 @@ def run(steps, skin=None, size=ROOMY, **options):
 def pictures_by_hand(monkeypatch):
     """Pictures move only when a test says so."""
     monkeypatch.setattr(module, "PICTURE_PACE", 3600)
+    monkeypatch.setattr(module, "MELTING_PACE", 3600)
 
 
 async def order(app, pilot, *orders):
@@ -1042,8 +1043,8 @@ def test_the_picture_fills_the_window_behind_the_texts(illustrated):
         plain = app.query_one("#story").background_colors[1].rich_color
         lines = app.screen._compositor.render_strips()
         for y in range(window.y, window.y + 20):
-            row = lines[y].crop(0, window.width)
-            assert row.cell_length == window.width
+            row = lines[y].crop(0, window.width - 1)  # the last is the bar
+            assert row.cell_length == window.width - 1
             grounds = {segment.style.bgcolor for segment in row}
             assert plain not in grounds and None not in grounds, y
         assert "".join(s.text for s in lines[window.y]).startswith("▀La fuga▀")
@@ -1078,6 +1079,50 @@ def test_the_picture_moves_only_in_sight(illustrated):
         assert len(turned) == 2
 
     run(steps, illustrated)
+
+
+def test_a_picture_melts_only_in_sight(illustrated):
+    async def steps(app, pilot):
+        melted = []
+        app.backdrop.melt = lambda late: melted.append(1) or len(melted) == 1
+        app._melt_picture()
+        app._melt_picture()
+        assert len(melted) == 2
+        await pilot.press("f1")
+        await pilot.pause()
+        app._melt_picture()
+        assert len(melted) == 2
+
+    run(steps, illustrated)
+
+
+def test_a_picture_that_runs_late_melts_faster(illustrated, monkeypatch):
+    async def steps(app, pilot):
+        late = []
+        app.backdrop.melt = late.append
+        clock = [app._melted]
+        monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(module, "MELTING_PACE", 1)
+        for passed in (1, 2, 3, 1):
+            clock[0] += passed
+            app._melt_picture()
+        assert late == [False, False, True, False]
+
+    run(steps, illustrated)
+
+
+def test_the_window_keeps_its_width_when_the_story_overflows():
+    """Another width would have the picture made again."""
+    async def steps(app, pilot):
+        story = app.query_one("#story")
+        before = story.scrollable_content_region.width
+        assert story.max_scroll_y == 0
+        app._write(Line("system_message", "x\n" * 100))
+        await pilot.pause()
+        assert story.max_scroll_y > 0
+        assert story.scrollable_content_region.width == before
+
+    run(steps)
 
 
 def test_a_terminal_without_colours_says_so_instead(illustrated):

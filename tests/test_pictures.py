@@ -12,7 +12,7 @@ from textual_image import renderable
 from textual_image.renderable import tgp
 
 from fortress_tui import pictures as module
-from fortress_tui.pictures import Backdrop, lay, way_to_draw
+from fortress_tui.pictures import Backdrop, lay, legible, way_to_draw
 
 RED, BLUE, BLACK = (255, 0, 0), (0, 0, 255), (0, 0, 0)
 CELLS = Size(20, 4)
@@ -79,12 +79,12 @@ def test_a_picture_fades_before_the_end_of_a_taller_window():
 
 def test_letters_go_over_the_cells_of_the_picture(film):
     made = backdrop("blocks", film)
-    red = Style(color="green", bold=True)
+    red = Style(color="#ffffff", bold=True)
     drawn = behind(made, line(" go on", style=red), y=1)
     assert drawn.cell_length == 20
     assert drawn.text == "▀go on" + "▀" * 14  # the space between words is text
     letter, blank = list(drawn)[1], list(drawn)[0]
-    assert letter.style.bold and letter.style.color.name == "green"
+    assert letter.style.bold and letter.style.color.name == "#ffffff"
     # The colour behind a letter is dimmer than that of the picture.
     assert 0 < letter.style.bgcolor.triplet.red < blank.style.bgcolor.triplet.red
     assert blank.style.color.triplet[1:] == (0, 0)
@@ -130,7 +130,93 @@ def test_frames_go_by_unless_it_stands_still(film, tmp_path):
     made.moving = True
     Image.new("RGB", (9, 9), BLUE).save(tmp_path / "one.png")
     made.show(tmp_path / "one.png")
-    assert not made.turn() and colour() == "blue"
+    while made.melt():
+        assert not made.turn()
+    assert colour() == "blue"
+
+
+def seen(made, y=1):
+    """Which picture each column of a row has."""
+    colours = [s.style.bgcolor.triplet for s in behind(made, line(""), y=y)]
+    return "".join("r" if not c.blue else "b" if not c.red else "m" for c in colours)
+
+
+@pytest.fixture
+def blue(tmp_path):
+    Image.new("RGB", (200, 80), BLUE).save(tmp_path / "blue.png")
+    return tmp_path / "blue.png"
+
+
+def test_a_picture_melts_into_the_next_one(film, blue):
+    made = backdrop("blocks", film)
+    assert not made.melt()  # there is only one
+    assert seen(made) == "r" * 20
+    made.show(blue)
+    rows = [seen(made)]
+    while made.melt():
+        rows.append(seen(made))
+    assert len(rows) == module.STEPS + 1
+    assert rows[0] == "r" * 20 and rows[-1] == "b" * 20
+    assert all(re.fullmatch("b*m*r*", row) for row in rows)
+    assert set(rows[5]) == {"b", "m", "r"}
+
+
+def test_a_picture_that_melts_can_give_way_to_another(film, blue):
+    made = backdrop("blocks", film)
+    behind(made, line(""))
+    made.show(blue)
+    behind(made, line(""))
+    made.melt()
+    made.show(film)
+    assert seen(made) == "b" * 20
+    while made.melt():
+        pass
+    assert seen(made) == "r" * 20
+
+
+def test_what_runs_late_leaves_out_the_mixture(film, blue):
+    made = backdrop("blocks", film)
+    behind(made, line(""))
+    made.show(blue)
+    rows = [seen(made)]
+    while made.melt(late=True):
+        rows.append(seen(made))
+    assert len(rows) == module.STEPS // 2 + 1
+    assert rows[-1] == "b" * 20
+    assert not any("m" in row for row in rows)
+
+
+def test_nothing_melts_without_a_picture_or_in_another_window(film, blue):
+    made = backdrop("blocks", film)
+    behind(made, line(""))
+    made.show(None)
+    assert not made.melt()
+    made.show(film)
+    assert not made.melt()
+    behind(made, line(""))
+    made.show(blue)
+    made.fit(Size(20, 5), BLACK)
+    assert not made.melt()
+
+
+@pytest.mark.parametrize("front, back", [
+    ((244, 0, 95), (30, 20, 25)), ((255, 0, 0), (0, 0, 0)), ((0, 0, 170), (60, 40, 40)),
+    ((250, 250, 0), (240, 240, 240)), ((128, 128, 128), (118, 118, 118)),
+])
+def test_letters_are_made_legible(front, back):
+    letter = legible(front, back)
+    light, dark = sorted((module._light(letter) + .05, module._light(back) + .05), reverse=True)
+    # A middle grey is the one ground on which nothing has so much contrast.
+    assert light / dark >= module.CONTRAST or letter in ((255, 255, 255), BLACK)
+    assert letter != front
+
+
+def test_letters_that_can_be_read_keep_their_colour(film):
+    assert legible((255, 255, 85), (20, 10, 10)) == (255, 255, 85)
+    dull = Style(color="#f4005f")
+    made = backdrop("blocks", film)
+    red = list(behind(made, line("go", style=dull)))[0].style
+    assert red.color.triplet == legible((244, 0, 95), tuple(red.bgcolor.triplet)) != (244, 0, 95)
 
 
 def test_a_line_is_drawn_again_only_if_it_changes(film):
@@ -148,7 +234,7 @@ def encoded(monkeypatch):
     sent = []
     monkeypatch.setattr(
         module, "image_to_sixels",
-        lambda image, options: sent.append(image.width // 10) or f"<{image.width // 10}>",
+        lambda image: sent.append(image.width // 10) or f"<{image.width // 10}>",
     )
     return sent
 
@@ -162,11 +248,11 @@ def written(strip):
 
 def test_sixels_go_under_the_letters(film, encoded):
     made = backdrop("sixel", film)
-    # From the first cell without text to the last one, and the letters over it.
+    # The pieces with some cell without text, and the letters over them.
     assert written(behind(made, line(" go  on"), y=1)) == (
-        "[4;4H<20>[4;5Hgo[4;9Hon[4;24H"
+        "[4;4H<8>[4;12H<8>[4;20H<4>[4;5Hgo[4;9Hon[4;24H"
     )
-    assert written(behind(made, line("go"), y=2)) == "[5;6H<18>[5;4Hgo[5;24H"
+    assert written(behind(made, line("go"), y=2)) == "[5;4H<8>[5;12H<8>[5;20H<4>[5;4Hgo[5;24H"
     assert written(behind(made, line("x" * 20), y=3)) == "[6;4H" + "x" * 20 + "[6;24H"
 
 
@@ -175,21 +261,45 @@ def test_only_what_changes_is_sent_again(film, encoded):
     behind(made, line("go"), y=1)
     assert written(behind(made, line("go"), y=1)) == "[4;24H"
     assert written(behind(made, line("go on"), y=1)) == "[4;6H on[4;24H"
-    assert encoded == [18]
-    # Where a letter goes away the picture comes back, and only there.
-    assert written(behind(made, line("go"), y=1)) == "[4;6H<3>[4;24H"
+    assert encoded == [8, 8, 4]
+    # Where a letter goes away that piece comes back, with its other letters.
+    assert written(behind(made, line("go"), y=1)) == "[4;4H<8>[4;4Hgo[4;24H"
     made.begin_again()
-    assert written(behind(made, line("go"), y=1)) == "[4;6H<18>[4;4Hgo[4;24H"
-    assert encoded == [18, 3]  # what was encoded is kept
+    assert written(behind(made, line("go"), y=1)) == "[4;4H<8>[4;12H<8>[4;20H<4>[4;4Hgo[4;24H"
+    assert encoded == [8, 8, 4]  # what was encoded is kept
     made.fit(Size(20, 5), BLACK)
-    assert written(behind(made, line("go"), y=1)) == "[4;6H<18>[4;4Hgo[4;24H"
-    assert encoded == [18, 3, 18]
+    assert written(behind(made, line("go"), y=1)) == "[4;4H<8>[4;12H<8>[4;20H<4>[4;4Hgo[4;24H"
+    assert encoded == [8, 8, 4] * 2
+
+
+def test_only_the_pieces_that_melt_are_sent(film, blue, encoded):
+    made = backdrop("sixel", film)
+    behind(made, line("go"), y=1)
+    made.show(blue)
+    assert written(behind(made, line("go"), y=1)) == "[4;24H"
+    sent = ""
+    while made.melt():
+        sent += written(behind(made, line("go"), y=1))
+    # Each piece goes through the mixture of both.
+    assert sorted(encoded) == [4] * 3 + [8] * 6
+    assert re.findall("<.>", sent) == ["<8>", "<8>", "<8>", "<8>", "<4>", "<4>"]
+    assert sent.count("go") == 2  # over its piece, each time
+
+
+def test_a_wide_letter_between_two_pieces_is_written_again(film, encoded):
+    made = backdrop("sixel", film)
+    text = "x" * 7 + "世" + "x" * 9
+    behind(made, Strip([Segment(text + "xx")], 20))
+    drawn = written(behind(made, Strip([Segment(text + "  ")], 20)))
+    assert drawn == "[3;20H<4>[3;20Hxx[3;24H"
+    drawn = written(behind(made, Strip([Segment("  " + text[2:] + "  ")], 20)))
+    assert drawn == "[3;4H<8>[3;6Hxxxxx世[3;24H"
 
 
 def test_wide_letters_take_two_columns_over_sixels(film, encoded):
     strip = Strip([Segment("世 x" + " " * 16)], 20)
     drawn = written(behind(backdrop("sixel", film), strip))
-    assert drawn == "[3;8H<16>[3;4H世 x[3;24H"
+    assert drawn == "[3;4H<8>[3;12H<8>[3;20H<4>[3;4H世 x[3;24H"
 
 
 def test_under_something_else_sixels_give_way_to_cells(film, encoded):
@@ -198,7 +308,7 @@ def test_under_something_else_sixels_give_way_to_cells(film, encoded):
     assert behind(made, line("go"), y=1, alone=False).text == "go" + "▀" * 18
     assert behind(made, line("go", 9), y=1).text == "go" + "▀" * 7
     # And then the whole row is sent again.
-    assert written(behind(made, line("go"), y=1)) == "[4;6H<18>[4;4Hgo[4;24H"
+    assert written(behind(made, line("go"), y=1)) == "[4;4H<8>[4;12H<8>[4;20H<4>[4;4Hgo[4;24H"
 
 
 def test_sixels_do_not_move(film, encoded):
@@ -210,7 +320,37 @@ def test_sixels_do_not_move(film, encoded):
 
 def test_a_real_sixel_says_its_height(film):
     drawn = behind(backdrop("sixel", film), line("")).text
-    assert '"1;1;200;20#0;2;' in drawn
+    assert '"1;1;80;20#0;2;' in drawn
+
+
+def test_a_piece_of_sixels_is_the_picture():
+    """Read back dot by dot, as a terminal does."""
+    image = Image.new("RGB", (30, 8), RED)
+    image.paste(BLUE, (4, 5, 9, 7))
+    image.paste((0, 255, 0), (20, 0, 21, 8))
+    said = module.image_to_sixels(module.with_palette(image))
+    assert said.startswith('\x1bPq"1;1;30;8#') and said.endswith("\x1b\\")
+    drawn, palette = {}, {}
+    x = top = colour = 0
+    for number, shade, times, dots, move in re.findall(
+        r"#(\d+)(?:;2;([\d;]+))?|(?:!(\d+))?([?-~])|([$-])", said[3:-2].partition("8")[2]
+    ):
+        if number:
+            colour = int(number)
+            if shade:
+                palette[colour] = tuple(int(n) for n in shade.split(";"))
+        elif dots:
+            for _ in range(int(times or 1)):
+                for dot in range(6):
+                    if ord(dots) - 63 >> dot & 1:
+                        assert (x, top + dot) not in drawn
+                        drawn[x, top + dot] = palette[colour]
+                x += 1
+        else:
+            x, top = 0, top + 6 * (move == "-")
+    assert len(drawn) == 30 * 8
+    for spot, shade in drawn.items():
+        assert all(abs(a - b / 2.55) <= 1 for a, b in zip(shade, image.getpixel(spot)))
 
 
 def test_kitty_shows_each_cell_of_a_picture_sent_once(film, monkeypatch):
