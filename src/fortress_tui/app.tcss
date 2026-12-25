@@ -31,7 +31,9 @@ FooterKey:light .footer-key--key { color: $foreground; }
 Saves { align: center middle; background: black 50%; }
 Saves #floating { width: 90; }
 Saves OptionList { height: auto; border: none; padding: 0; background: $panel; }
-Help { align: center middle; background: black 50%; }
+Help, Menu { align: center middle; background: black 50%; }
+Menu #floating { width: 46; }
+Menu OptionList { height: auto; border: none; padding: 0; background: $panel; }
 #floating {
     width: 72; max-width: 100%; height: auto; max-height: 90%; padding: 1 2;
     background: $panel; border: round $primary; border-title-color: $accent; border-subtitle-color: $foreground;

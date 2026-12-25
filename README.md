@@ -10,13 +10,18 @@ The engine plays the game and says what happens; it never paints, colours or sou
 
 Same program, two skins.
 
+## Play
+
+**Download, unzip, double click.** Each [release](https://github.com/efirvida/fortress-tui/releases) has a zip for Windows, macOS and Linux with the program and the games inside: start `fortress` and choose one. Nothing to install, no command to type.
+
 ## Quickstart
 
 With [uv](https://docs.astral.sh/uv/) nothing else is needed, not even Python:
 
 ```bash
 uv tool install git+https://github.com/efirvida/fortress-tui
-fortress-tui fortaleza      # or zork
+fortress-tui                # choose among the games there are
+fortress-tui fortaleza      # or zork: straight to one
 ```
 
 The first time, the game is fetched from [fortress-games](https://github.com/efirvida/fortress-games) to `~/.local/share/fortress-tui/games/`, with its skin and its licence. A folder is played where it is:
@@ -39,6 +44,7 @@ fortress-tui worlds/demo-5rooms
 |---|---|
 | `↑` `↓`, `Tab` | Earlier commands; finish the word being typed |
 | `PgUp` `PgDn` | Read back |
+| `Esc` | The menu: everything below, and going back to choose another game |
 | `F1` | Help: the words this world understands, and the keys |
 | `F7` | From the enriched mode to the original one, and back |
 | `F2` `F6` | Panels; the map of where you have been |
@@ -60,6 +66,7 @@ styles:                     # any event of the engine, plus `command` and `headi
 labels: {carried: Belongings}
 side: right                 # or left
 panels: [place, things, carried, exits, map]   # which ones, in this order
+map: false               # no map at all, in a panel or with F6: whoever plays draws it
 reveal: told                # the place always; its things and ways, once the texts tell them; or `all`
 item: "  - "                # goes before each name in the lists of the story
 spaced: true                # blank lines around the place and the lists
@@ -154,7 +161,8 @@ panels, map  the terminal  cues → notes → speakers
 | `skin.py` | Reads and checks skins |
 | `sound.py` | Which sounds, their waves, and playing them |
 | `pictures.py` | Pictures behind the text, as each terminal can |
-| `library.py` | Fetches games by name |
+| `library.py` | Fetches games by name, and tells which there are |
+| `launcher.py` | Choosing a game; a terminal of its own when opened with a double click |
 | `atlas.py` | The large map |
 | `notes.py` | Keeps what was read next to each saved game |
 | `reading.py` | Long texts cut into pages |
@@ -166,6 +174,19 @@ Rules worth keeping in an interface of your own:
 1. **The interface listens to the engine**; the engine never knows it exists, and worlds never mention an interface.
 2. **Only `execute_turn` changes the game.** Everything else reads.
 3. Give `build_session` its `output` from the start: by the time you can subscribe to events, the first episode has already been announced.
+
+## Packing it
+
+```bash
+uv pip install ".[pack]"
+python packaging/build.py ../fortress-games     # any folder with a game in each folder
+```
+
+leaves in `dist/fortress/` a folder to zip, with the program, the engine and those games. Pushing a tag `v*` does it for the three systems and attaches the zips to the release ([`release.yml`](.github/workflows/release.yml)); with the variable `ITCH_GAME` (`user/game`) and the secret `BUTLER_API_KEY` it also publishes them on itch.io.
+
+## Speed
+
+Typing never waits for the screen. A text that is typed letter by letter takes about a second however long it is, and only the rows that change are written to the terminal. The engine keeps each episode as read in a cache of your own folder, so a large world starts at once the second time.
 
 ## Development
 

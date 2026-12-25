@@ -1,25 +1,11 @@
 """Games fetched by name."""
 
-import io
-import tarfile
+import sys
+from pathlib import Path
 
 import pytest
 
-from fortress_tui.library import LibraryError, find
-
-
-@pytest.fixture
-def pack(tmp_path):
-    """Write a repository of games and return its address."""
-    def write(**files):
-        path = tmp_path / "games.tar.gz"
-        with tarfile.open(path, "w:gz") as archive:
-            for name, text in {"README.md": "", **files}.items():
-                member = tarfile.TarInfo(f"games-main/{name}")
-                member.size = len(text)
-                archive.addfile(member, io.BytesIO(text.encode()))
-        return path.as_uri()
-    return write
+from fortress_tui.library import Card, LibraryError, bundled, cards, fetch_all, find
 
 
 def files(folder):
@@ -80,3 +66,55 @@ def test_nothing_is_written_out_of_the_shelf(tmp_path, pack):
     with pytest.raises(LibraryError, match="^'cave' could not be fetched: "):
         find("cave", tmp_path / "a" / "shelf", source)
     assert not list(tmp_path.rglob("out"))
+
+
+def test_every_game_is_fetched_at_once(tmp_path, source, pack):
+    shelf = tmp_path / "shelf"
+    assert fetch_all(shelf, source) == ["cave", "cavern"]
+    assert files(shelf) == {
+        "cave/world.yaml": "one", "cave/tui/skin.yaml": "skin", "cave/LICENSE": "free",
+        "cavern/world.yaml": "other",
+    }
+    pack(**{"cave/world.yaml": "two"})
+    assert fetch_all(shelf, source) == ["cave"]
+    # What is not there any more stays as it was; what is, is replaced whole.
+    assert files(shelf) == {"cave/world.yaml": "two", "cavern/world.yaml": "other"}
+
+
+def test_games_that_cannot_be_fetched_leave_those_that_there_were(tmp_path, source):
+    shelf = tmp_path / "shelf"
+    fetch_all(shelf, source)
+    with pytest.raises(LibraryError, match="^the games could not be fetched: "):
+        fetch_all(shelf, (tmp_path / "none").as_uri())
+    assert sorted(files(shelf))[0] == "cave/LICENSE"
+
+
+def world(folder, text):
+    folder.mkdir(parents=True)
+    (folder / "world.yaml").write_text(text, encoding="utf-8")
+    return folder
+
+
+def test_the_games_of_several_shelves_are_told_by_name(tmp_path):
+    mine, theirs = tmp_path / "mine", tmp_path / "theirs"
+    cave = world(mine / "cave", "name: The Cave\nlanguage: en\ndescription: |\n  Dark\n  and  deep.\n")
+    world(theirs / "cave", "name: An older cave\n")
+    attic = world(theirs / "attic", "world_id: attic\n")
+    world(theirs / "torn", "name: [\n")
+    world(theirs / "list", "- a\n- list\n")
+    (theirs / "notes").mkdir()
+    (theirs / "a_file").write_text("")
+    assert cards(mine, None, tmp_path / "none", theirs) == [
+        Card(attic, "attic", "", ""),
+        Card(cave, "The Cave", "en", "Dark and deep."),
+    ]
+    assert cards() == []
+
+
+def test_the_games_that_come_with_the_program(tmp_path, monkeypatch):
+    monkeypatch.delenv("FORTRESS_TUI_GAMES", raising=False)
+    assert bundled() is None
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert bundled() == tmp_path / "games"
+    monkeypatch.setenv("FORTRESS_TUI_GAMES", "/somewhere/else")
+    assert bundled() == Path("/somewhere/else")

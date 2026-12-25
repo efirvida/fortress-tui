@@ -16,9 +16,9 @@ from textual.widgets import OptionList, Static
 from fortress_engine.engine.state import WorldState
 
 from fortress_tui import app as module
-from fortress_tui.app import FortressApp, Help, Map, Paragraph, Reader, Saves, Title, main, saves_of
+from fortress_tui.app import FortressApp, Help, Map, Menu, Paragraph, Reader, Saves, Title, main, saves_of
 from fortress_tui.game import Game, Line, Saved, Turn
-from fortress_tui.library import LibraryError
+from fortress_tui.library import Card, LibraryError
 from fortress_tui.pictures import _light
 from fortress_tui.skin import Skin, load_skin
 from tests.conftest import DEMO, WALK
@@ -78,7 +78,7 @@ def test_the_whole_game():
             "Entras en Camino.",
             "El viento te da en la cara. ¡Estás fuera!",
             "Has completado la aventura.",
-            "La partida ha terminado: Ctrl+L carga la guardada, Ctrl+N empieza otra, Ctrl+Q sale.",
+            "La partida ha terminado: Ctrl+L carga la guardada, Ctrl+N empieza otra, Esc abre el menú.",
         ]
         assert app.query_one("#command").disabled
         assert app.said == ["fuga"]
@@ -137,7 +137,7 @@ def test_the_panels_wait_for_the_story_to_tell():
 
 def test_the_panels_do_not_wait_to_leave_the_last_place(monkeypatch):
     """The story is still being typed, and they are already elsewhere."""
-    monkeypatch.setattr("fortress_tui.app.TYPED_AT_ONCE", 0)
+    monkeypatch.setattr("fortress_tui.app.TYPING_PACE", 3600)  # nothing types itself
 
     async def steps(app, pilot):
         app._type_all()
@@ -278,7 +278,12 @@ def test_help_floats_over_the_game():
         assert (window.border_title, window.border_subtitle) == ("Ayuda", "Cualquier tecla: volver")
         said = str(app.screen.query_one("#floating Static").render())
         assert said.startswith("Palabras que se entienden aquí:\natravesar, cruzar, tomar, ")
-        assert ", norte, sur, este, oeste.\n\n  f1  Ayuda\n  ^s  Guardar\n" in said
+        assert said.endswith(
+            ", norte, sur, este, oeste.\n\n"
+            "     f1  Ayuda\n     ^s  Guardar\n     ^l  Cargar\n     f6  Mapa\n"
+            "     ^q  Salir\n     ^n  Nueva\n     f7  Original\n     f8  Imágenes\n"
+            "     f5  Sonido\n     f4  Tema\n     f2  Paneles"
+        )
         assert "Depurar" not in said
         await pilot.press("down")  # it all fits: nothing to read further down
         await pilot.pause()
@@ -481,12 +486,12 @@ def test_an_introduction_is_typed_page_by_page(letter):
         assert app.screen is reader and isinstance(reader, Reader)
         app.action_help()  # nothing of the game answers yet
         assert on_paper(app) == ""
-        reader._type()
-        assert on_paper(app) == "line"
-        reader._type()
+        reader._type()  # a page of 266 letters, in 36 strokes
         assert on_paper(app) == "line 0\nl"
+        reader._type()
+        assert on_paper(app) == "line 0\nline 1\nli"
         reader.on_resize(events.Resize(app.size, app.size))  # the same size again
-        assert reader._typed == 8
+        assert reader._typed == 16
         await pilot.press("space")
         assert on_paper(app) == lines(0, 37)
         reader._type()  # nothing left to type
@@ -759,7 +764,7 @@ def test_the_end_is_typed_in_its_order(monkeypatch):
         while app._untyped:
             app._type()
         assert in_sight(app)[-1] == (
-            "La partida ha terminado: Ctrl+L carga la guardada, Ctrl+N empieza otra, Ctrl+Q sale."
+            "La partida ha terminado: Ctrl+L carga la guardada, Ctrl+N empieza otra, Esc abre el menú."
         )
         assert in_sight(app) == story(app)
 
@@ -1173,3 +1178,318 @@ def test_every_text_can_be_read(primary):
             await pilot.pause()
 
     run(steps, Skin(colors={"primary": primary, "background": "#0a0a0a"}))
+
+
+# -- The menu ---------------------------------------------------------------
+
+CHOICES = [
+    ("", "    esc  Seguir jugando"), ("help", "     f1  Ayuda"),
+    ("save", "     ^s  Guardar"), ("load", "     ^l  Cargar"), ("map", "     f6  Mapa"),
+    ("new_game", "     ^n  Nueva"), ("mode", "     f7  Modo enriquecido"),
+    ("pictures", "     f8  Imágenes quietas"), ("sound", "     f5  Sonido"),
+    ("theme", "     f4  Tema"), ("panels", "     f2  Paneles"),
+]
+
+
+def choices(app):
+    return [(o.id, str(o.prompt)) for o in app.screen.query_one(OptionList).options]
+
+
+def test_the_menu_offers_what_can_be_done_and_does_it():
+    async def steps(app, pilot):
+        assert [key.key for key in app.query("FooterKey")] == [
+            "f1", "escape", "ctrl+s", "ctrl+l", "f6", "ctrl+q",
+        ]
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, Menu)
+        window = app.screen.query_one("#floating")
+        assert (window.border_title, window.border_subtitle) == (
+            "Menú", "↑ ↓ Intro: elegir  ·  Esc: jugar"
+        )
+        assert choices(app) == [*CHOICES, ("quit", "     ^q  Salir")]
+        app.action_menu()  # one is enough
+        await pilot.press("escape")
+        await pilot.pause()
+        assert len(app.screen_stack) == 1
+        await pilot.press("escape", "enter")  # going on is the first one
+        await pilot.pause()
+        assert len(app.screen_stack) == 1
+        await pilot.press("escape", "down", "enter")
+        await pilot.pause()
+        assert isinstance(app.screen, Help)
+        await pilot.press("escape")  # closes the help, and opens nothing
+        await pilot.pause()
+        assert len(app.screen_stack) == 1
+        assert app.game.session.state.turn_number == 0
+
+    run(steps)
+
+
+def test_the_menu_leads_to_the_other_games_when_there_are():
+    async def steps(app, pilot):
+        await pilot.press("escape")
+        await pilot.pause()
+        assert choices(app) == [
+            *CHOICES, ("library", "         Elegir otro juego"), ("quit", "     ^q  Salir"),
+        ]
+        await pilot.press("up", "up", "enter")
+        await pilot.pause()
+        assert app.return_value == "library"
+
+    run(steps, library=True)
+
+
+def test_the_menu_stays_and_tells_how_things_were_left():
+    async def steps(app, pilot):
+        await pilot.press("escape", *["down"] * 6, "enter")  # the mode
+        await pilot.pause()
+        assert isinstance(app.screen, Menu) and len(app.screen_stack) == 2
+        assert not app.skin.extras
+        menu = app.screen.query_one(OptionList)
+        assert menu.get_option_at_index(menu.highlighted).id == "mode"
+        # The original mode has no map, and so no way to it.
+        assert choices(app) == [
+            *CHOICES[:4], CHOICES[5], ("mode", "     f7  Modo original"), CHOICES[7],
+            ("sound", "     f5  Con sonido"), *CHOICES[9:], ("quit", "     ^q  Salir"),
+        ]
+        await pilot.press("down", "down", "enter")  # the sound
+        await pilot.pause()
+        assert app.speaker.muted
+        assert choices(app)[7] == ("sound", "     f5  Sin sonido")
+        await pilot.press("escape")
+        await pilot.pause()
+        app.speaker._player = None  # nothing to play with: nothing to tell
+        app.action_menu()
+        await pilot.pause()
+        assert choices(app)[7] == ("sound", "     f5  Sonido")
+        await pilot.press("escape")
+        await pilot.pause()
+        assert len(app.screen_stack) == 1
+
+    run(steps, player=["play"])
+
+
+def test_the_menu_tells_what_the_pictures_do(illustrated):
+    async def steps(app, pilot):
+        told = []
+        for _ in range(3):
+            await pilot.press("escape")
+            await pilot.pause()
+            told.append(choices(app)[7][1])
+            await pilot.press("escape")
+            await pilot.pause()
+            app.action_pictures()
+        assert told == [
+            "     f8  Imágenes quietas", "     f8  Imágenes con movimiento",
+            "     f8  Sin imágenes",
+        ]
+        app.backdrop.way = "none"  # a terminal that cannot show them
+        await pilot.press("escape")
+        await pilot.pause()
+        assert choices(app)[7] == ("pictures", "     f8  Imágenes")
+
+    run(steps, illustrated, pictures="blocks")
+
+
+def test_a_game_may_leave_the_map_to_whoever_plays():
+    async def steps(app, pilot):
+        assert [w.id for w in app.query(".panel")] == [
+            "panel-place", "panel-things", "panel-carried", "panel-exits",
+        ]
+        assert [key.key for key in app.query("FooterKey")] == [
+            "f1", "escape", "ctrl+s", "ctrl+l", "ctrl+q",
+        ]
+        await pilot.press("f6")
+        await pilot.pause()
+        assert len(app.screen_stack) == 1
+        assert "Mapa" not in [what for _, what in app._keys()]
+        await pilot.press("escape")
+        await pilot.pause()
+        assert choices(app) == [*CHOICES[:4], *CHOICES[5:], ("quit", "     ^q  Salir")]
+
+    run(steps, Skin(map=False))
+
+
+def test_the_menu_is_there_in_the_original_mode_too():
+    async def steps(app, pilot):
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, Menu)
+
+    run(steps, original=True)
+
+
+# -- Lines that can be followed ---------------------------------------------
+
+
+def margins(app):
+    return {line.styles.padding.right for line in app.query(Paragraph)}
+
+
+def test_in_a_wide_window_the_lines_are_not_too_long():
+    async def steps(app, pilot):
+        wide = app.query_one("#story").scrollable_content_region.width
+        assert wide > module.MEASURE + 3
+        assert margins(app) == {wide - module.MEASURE - 1}
+        await order(app, pilot, "mirar")
+        await pilot.pause()
+        assert margins(app) == {wide - module.MEASURE - 1}
+        assert {line.content_region.width for line in app.query(Paragraph)} == {module.MEASURE}
+        await pilot.resize_terminal(*ROOMY)
+        await pilot.pause()
+        assert margins(app) == {2}
+        await pilot.press("f7")  # the original had no margins
+        await pilot.pause()
+        assert margins(app) == {0}
+
+    run(steps, size=(170, 30))
+
+
+def test_a_long_text_is_typed_faster(monkeypatch):
+    monkeypatch.setattr(module, "TYPING_PACE", 3600)
+
+    async def steps(app, pilot):
+        await order(app, pilot, "")  # the opening, at once
+        assert app._strokes == module.TYPED_AT_ONCE
+        app._write(Line("action_output", "x" * 720), True)
+        assert app._strokes == 20
+        app._write(Line("action_output", "y" * 36), True)
+        assert app._strokes == 21
+        app._type()
+        await pilot.pause()
+        assert in_sight(app)[-2:] == ["x" * 21, ""]
+        for _ in range(module.STROKES):
+            app._type()
+        assert in_sight(app)[-2:] == ["x" * 720, "y" * 36]
+
+    run(steps, TYPED)
+
+
+# -- Where things are kept, and choosing a game ------------------------------
+
+
+def test_each_system_keeps_things_in_its_own_place(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(module.sys, "platform", "darwin")
+    assert saves_of("cave") == tmp_path / "Library/Application Support/fortress-tui/cave.db"
+    monkeypatch.setattr(module.sys, "platform", "win32")
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    assert saves_of("cave") == tmp_path / "AppData/Local/fortress-tui/cave.db"
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "there"))
+    assert saves_of("cave") == tmp_path / "there/fortress-tui/cave.db"
+
+
+def test_without_a_world_one_is_chosen_until_leaving(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(module, "find_player", lambda: None)
+    monkeypatch.setattr(module, "way_to_draw", lambda: "none")
+    monkeypatch.setattr(module, "own_language", lambda: "es")
+    monkeypatch.setenv("FORTRESS_TUI_GAMES", str(DEMO.parent))
+    card = Card(DEMO, "Cinco habitaciones", "es", "")
+    offered, played = [], []
+    left = iter(["library", None, None])
+
+    class Chosen:
+        def __init__(self, shelf, own, language):
+            offered.append((shelf, own, language))
+
+        def run(self):
+            return card if len(offered) < 3 else None
+
+    monkeypatch.setattr(module, "Library", Chosen)
+    monkeypatch.setattr(FortressApp, "run", lambda self: played.append(self) or next(left))
+    main([])  # chosen, back to the games, chosen again and left
+    shelf = tmp_path / ".local/share/fortress-tui/games"
+    assert offered == [(shelf, DEMO.parent, "es")] * 2
+    assert [app._library for app in played] == [True, True]
+    assert (tmp_path / ".local/share/fortress-tui/cache").is_dir()  # read once
+    main([])  # nothing chosen
+    assert len(offered) == 3 and len(played) == 2
+    main([str(DEMO)])  # a world that was named leads to no other
+    assert [app._library for app in played] == [True, True, False]
+
+
+def test_opened_without_a_terminal_it_goes_on_in_one(monkeypatch):
+    asked = []
+    monkeypatch.setattr(module, "in_a_window", lambda arguments: asked.append(arguments) or True)
+    monkeypatch.setattr(module, "Library", None)  # nothing else is done here
+    monkeypatch.setattr(module.sys, "argv", ["fortress-tui"])
+    main()
+    assert asked == [None]
+
+
+def test_the_version_is_told(monkeypatch, capsys):
+    with pytest.raises(SystemExit):
+        main(["--version"])
+    assert re.fullmatch(r"fortress-tui \d+\.\d+\.\d+\n", capsys.readouterr().out)
+
+    def unknown(name):
+        raise module.metadata.PackageNotFoundError
+
+    monkeypatch.setattr(module.metadata, "version", unknown)
+    with pytest.raises(SystemExit):
+        main(["--version"])
+    assert capsys.readouterr().out == "fortress-tui ?\n"
+
+
+def test_typing_paints_only_the_rows_that_change(monkeypatch):
+    monkeypatch.setattr(module, "TYPING_PACE", 3600)
+    painted = []
+    refresh = Static.refresh
+
+    def spy(self, *regions, **how):
+        if isinstance(self, Paragraph):
+            painted.append([(r.x, r.y, r.width, r.height) for r in regions])
+        return refresh(self, *regions, **how)
+
+    monkeypatch.setattr(Static, "refresh", spy)
+
+    async def steps(app, pilot):
+        await order(app, pilot, "")
+        words = " ".join(["word"] * 150)  # 749 letters: 21 at a time
+        line = app._write(Line("action_output", words), True)
+        await pilot.pause()
+        wide, whole = line.content_region.width, line.outer_size.width
+        assert (wide, whole) == (84, 87)
+        painted.clear()
+        app._type()
+        assert painted == [[(-1, 0, whole, 2)]]  # the first row, and one more
+        for _ in range(8):
+            app._type()
+        # A row holds 85 letters: from 168 to 189 the second row ends and the
+        # third begins; the one before and the one after are painted too.
+        assert painted[-1] == [(-1, 0, whole, 4)]
+        await pilot.resize_terminal(100, 40)
+        await pilot.pause()
+        for _ in range(4):
+            app._type()
+        # Rows are counted again for the new width: 100 letters in each, so
+        # from 252 to 273 nothing leaves the third one.
+        assert painted[-1] == [(-1, 1, line.outer_size.width, 3)]
+        while app._untyped:
+            app._type()
+        assert painted[-1] == []  # the end is painted whole
+        assert in_sight(app)[-1] == words
+
+    run(steps, TYPED)
+
+
+def test_over_sixels_less_is_written_to_the_terminal(illustrated):
+    """A terminal draws its sixels again each time something is written."""
+    async def steps(app, pilot):
+        assert not app.query_one("#command").cursor_blink
+        assert app.letters_at_once(720) == 60  # twelve strokes, not thirty-six
+        app.action_pictures()  # none: nothing to draw again
+        assert app.letters_at_once(720) == 20
+
+    run(steps, illustrated, pictures="sixel")
+
+
+def test_elsewhere_the_cursor_blinks(illustrated):
+    async def steps(app, pilot):
+        assert app.query_one("#command").cursor_blink
+        assert app.letters_at_once(720) == 20
+        assert app.letters_at_once(8) == module.TYPED_AT_ONCE
+
+    run(steps, illustrated, pictures="blocks")
