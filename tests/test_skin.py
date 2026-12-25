@@ -80,6 +80,12 @@ def test_labels_follow_the_world_then_the_skin():
     assert labels("es", {"exits": "Puertas"})["exits"] == "Puertas"
 
 
+def test_a_skin_may_call_the_panels_its_own_way(tmp_path):
+    file = tmp_path / "skin.yaml"
+    file.write_text("labels: {carried: Bag, exits: Ways}")
+    assert load_skin("x", file).labels == {"carried": "Bag", "exits": "Ways"}
+
+
 def test_pictures_are_in_the_folder_of_the_skin(tmp_path):
     (tmp_path / "a.png").touch()
     file = tmp_path / "s.yaml"

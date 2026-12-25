@@ -39,6 +39,7 @@ from fortress_engine.events.event_types import (
 from fortress_tui.atlas import Atlas, draw
 from fortress_tui.game import Game, GameError, Line, Saved, Turn
 from fortress_tui.i18n import labels
+from fortress_tui.library import LibraryError, find
 from fortress_tui.notes import keep, notes_of, recall
 from fortress_tui.pictures import WAYS, Backdrop, Way, way_to_draw
 from fortress_tui.reading import pages, same_place, torn
@@ -937,9 +938,13 @@ def _capital(name: str) -> str:
     return name[:1].upper() + name[1:]
 
 
+def _own_folder() -> Path:
+    return Path.home() / ".local" / "share" / "fortress-tui"
+
+
 def saves_of(world_id: str) -> Path:
     """Return where the games of a world are saved."""
-    return Path.home() / ".local" / "share" / "fortress-tui" / f"{world_id}.db"
+    return _own_folder() / f"{world_id}.db"
 
 
 def main(arguments: Sequence[str] | None = None) -> None:
@@ -947,7 +952,8 @@ def main(arguments: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="fortress-tui", description="Play a world of fortress-engine."
     )
-    parser.add_argument("world", help="folder of the world")
+    parser.add_argument("world", help="folder of a world, or name of a game to fetch from fortress-games")
+    parser.add_argument("--update", action="store_true", help="fetch the game again")
     parser.add_argument("--skin", help="YAML file with the look of the game (default: tui/skin.yaml in its folder)")
     parser.add_argument("--saves", type=Path, help="where games are saved")
     parser.add_argument("--seed", type=int, help="repeat the luck of a game")
@@ -964,15 +970,19 @@ def main(arguments: Sequence[str] | None = None) -> None:
     )
     args = parser.parse_args(arguments)
 
-    saves = args.saves or saves_of(Path(args.world).resolve().name)
+    print(f"{args.world}…", file=sys.stderr)  # fetching, or a large world, takes seconds
+    try:
+        world = find(args.world, _own_folder() / "games", again=args.update)
+    except LibraryError as exc:
+        raise SystemExit(f"fortress-tui: {exc}") from exc
+    saves = args.saves or saves_of(world.resolve().name)
 
     def start() -> Game:
-        return Game(args.world, saves=saves, seed=args.seed)
+        return Game(world, saves=saves, seed=args.seed)
 
-    print(f"{args.world}…", file=sys.stderr)  # a large world takes seconds
     try:
         game = start()
-        skin = load_skin(game.world_id, args.skin, args.world)
+        skin = load_skin(game.world_id, args.skin, world)
     except (GameError, SkinError) as exc:
         raise SystemExit(f"fortress-tui: {exc}") from exc
     FortressApp(
